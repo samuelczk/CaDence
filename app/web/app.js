@@ -143,7 +143,7 @@ function renderPage() {
   page.className = "page" + (S.page === "results" ? " wide" : "");
   const draw = { home: homePage, analyze: analyzePage, results: resultsPage, compare: comparePage,
                  settings: settingsPage, help: helpPage }[S.page];
-  page.replaceChildren(...[draw()].flat());
+  page.replaceChildren(...[draw()].flat(9).filter((x) => x != null && x !== false));   // an empty slot must not show as the word "null"
   if (S.page === "results") afterResultsRender();
 }
 
