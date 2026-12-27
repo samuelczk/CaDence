@@ -52,4 +52,4 @@ cp "$OUT/CaDence.exe" "$WORK/CaDence.exe"
 rm -f "$OUT/CaDence-$VERSION-windows.zip"
 ( cd "$WORK" && zip -q -X "$OUT/CaDence-$VERSION-windows.zip" "CaDence.exe" "READ ME FIRST.txt" )
 ls -lh "$OUT/CaDence.exe" "$OUT/CaDence-$VERSION-windows.zip" | awk '{print "    " $5 "  " $9 " " $10 " " $11}'
-echo "==> done (not signed, and not yet tried on Windows from this machine)"
+echo "==> done (not signed; the GitHub job windows-app is what tries it on a real Windows)"

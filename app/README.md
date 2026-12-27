@@ -115,19 +115,20 @@ newer). For checks without any window: `--check` (start the server on the existi
 talk to it, stop it; writes `<install>\app_check.txt`), `--parse-log <file>`, `--extract
 <folder>`, `--setup-auto` (the first-open setup with nobody clicking).
 
-**State on 2026-12-27: written and compiled on a Mac; its windows have never been opened on
-a Windows PC.** Checked with Mono on the Mac: it compiles with no warnings; it unpacks its
-code correctly (same files as the repo, a person's settings kept, old files removed); the
-progress reader follows the installer's lines; and, against a real install, it starts the
-server, is refused without the key, gets in with it, calls the app's functions and stops
-the server. An independent read of the code found no compile or hang problems and three
-real faults, all fixed (text cut off at enlarged display scaling, the window's profile in a
-folder other accounts could read, a silent exit when Edge would not open). Not checked,
-because only Windows can: the setup window, running the PowerShell
-installer from it, the Edge window opening and being noticed as closed, the Desktop
-shortcut, the folder dialog. `.github/workflows/install-test.yml` has a `windows-app` job that
-builds the app on GitHub's Windows machine, runs its first-open setup from nothing and its
-check, opens it, closes its window and uploads pictures of the screen.
+**State on 2026-12-27: passed on a real Windows, with nobody clicking.** GitHub's Windows
+machine (job `windows-app` in `.github/workflows/install-test.yml`, run 52062866385) built
+it with the compiler that is part of Windows, ran its first-open setup from nothing (9
+minutes there, self-test passed), found the copied program and the Desktop shortcut, ran
+its check, opened it in Edge, closed the window and saw the program and its server exit.
+The job uploads pictures of the screen and the logs. The first run found one real fault:
+started from PowerShell 7, the program handed that shell's module list to Windows' own
+PowerShell, which then could not unzip (fixed: the variable is removed). Also checked with
+Mono on the Mac: it compiles with no warnings, unpacks its code correctly, follows the
+installer's lines, and against a real install starts, talks to and stops the server. An
+independent read of the code found three faults, all fixed (text cut off at enlarged
+display scaling, the window's profile in a folder other accounts could read, a silent exit
+when Edge would not open). **Not checked: a person clicking through it on a PC** (the
+folder dialog, a real analysis, a display set to 125% or 150%).
 
 ## How the window and the server trust each other
 

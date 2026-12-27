@@ -51,9 +51,11 @@ context lives in the parent project's `CLAUDE.md`, not here.
   install) runs `install/install_windows.ps1` hidden with `CNP_APP=1` behind a progress bar
   read from its `==> N/7` / `building <name>` / `STOPPED:` / `INSTALLATION COMPLETE` lines
   (keep that wording), then shows the server in Edge "app" mode and asks it to stop with
-  `/call/quit`. `build_windows.sh` builds the `.exe` on a Mac with Mono. **Never opened on a
-  real Windows** (2026-12-27): only its windowless parts are tested, under Mono. The Windows
-  steps added to `.github/workflows/install-test.yml` would test it for real; not run yet.
+  `/call/quit`. `build_windows.sh` builds the `.exe` on a Mac with Mono. **Passed on a real Windows
+  on 2026-12-27** (GitHub's Windows machine, job `windows-app` in
+  `.github/workflows/install-test.yml`, run 52062866385): built with Windows' own compiler,
+  set itself up from nothing in 9 minutes, opened in Edge, and exited when the window was
+  closed. Nobody has clicked through it by hand on a PC yet (folder picker, a real analysis).
   Details: `app/README.md`.
 - `tools/make_example_movies.py` — the six synthetic movies behind "Use the example movies"
   (row B in sync, row C not). `tests/test_gui.py` (gui env) clicks through the page.

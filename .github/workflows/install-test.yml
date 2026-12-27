@@ -45,8 +45,8 @@ jobs:
           path: C:\CaDence\install_log.txt
 
   # The Windows app (app/windows), the way a person meets it: the .exe on a PC with nothing
-  # installed. This job is the only place it runs on a real Windows; it is written and
-  # compiled on a Mac, where its windows cannot open. Pictures of the screen are uploaded.
+  # installed. This job is the only place it runs on a real Windows; it is written on a
+  # Mac, where its windows cannot open. Pictures of the screen and the logs are uploaded.
   windows-app:
     runs-on: windows-latest
     timeout-minutes: 150
