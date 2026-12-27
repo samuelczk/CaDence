@@ -338,6 +338,14 @@ def test_windows_program():
     this checks what can be checked anywhere, and more where Mono's C# compiler is installed."""
     import shutil
     import zipfile
+    # Every file the screens need must be one git ships: the builds pack what git lists, and
+    # an ignore rule once left the icon out of every download.
+    if (REPO / ".git").exists() and shutil.which("git"):
+        listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "app/web"],
+                                cwd=REPO, capture_output=True, text=True).stdout.split()
+        on_disk = sorted("app/web/" + f.name for f in (REPO / "app" / "web").iterdir() if f.is_file() and f.name != ".DS_Store")
+        assert sorted(listed) == on_disk, f"not shipped: {sorted(set(on_disk) - set(listed))}"
+        print("  every file of the screens is one the downloads carry")
     win = REPO / "app" / "windows"
     plain = lambda b: all(c in (9, 10, 13) or 32 <= c < 127 for c in b)
     # Windows' built-in compiler and PowerShell 5.1 misread anything but plain ASCII.

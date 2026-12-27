@@ -15,6 +15,8 @@ suite2p/
 !docs/**/*.png
 # Example-output figures ARE committed:
 !examples/**/*.png
+# The app's own icon IS committed (left out until 2026-12-27, so Windows showed a globe):
+!app/web/icon.png
 
 # ── Models: large, auto-downloaded or baked into the image ─────────────
 Pretrained_models/
