@@ -2,8 +2,8 @@
 
 *Network synchrony in iPSC-derived neurons (iNeurons), from calcium imaging.*
 
-*Ca for calcium, cadence for rhythm. Called iNeuron-NetSync until December 2026; the web
-address still carries that name.*
+*Ca for calcium, cadence for rhythm. Called iNeuron-NetSync until December 2026; links to
+the old address still work.*
 
 Turns **calcium-imaging movies** of cultured neurons into **activity and network-synchrony
 numbers**, one Excel workbook per recording.
@@ -31,7 +31,7 @@ It walks you from nothing installed to your first results, on **Windows or Mac**
 programming or GitHub knowledge needed. In short:
 
 1. **Download** this pipeline as a ZIP file:
-   [iNeuron-NetSync-main.zip](https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip)
+   [CaDence-main.zip](https://github.com/samuelczk/CaDence/archive/refs/heads/main.zip)
 2. **Install:** on Windows, double-click `INSTALL_WINDOWS.bat`; on a Mac, paste one line
    into Terminal (the guide has it; no download needed). No administrator password is
    needed. The installer checks itself at the end.

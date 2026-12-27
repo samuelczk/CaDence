@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install (or update) CaDence on a Mac with ONE pasted line, no dragging of files:
 #
-#   curl -fsSL https://raw.githubusercontent.com/samuelczk/iNeuron-NetSync/main/install/get_mac.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/samuelczk/CaDence/main/install/get_mac.sh | bash
 #
 # It downloads the pipeline's ZIP (under 1 MB) into a temporary folder, runs the normal
 # installer from it (install_mac.sh: no password, everything in your home folder), and
@@ -12,12 +12,12 @@
 set -euo pipefail
 
 main() {
-  local zip="${CNP_ZIP_URL:-https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip}"
+  local zip="${CNP_ZIP_URL:-https://github.com/samuelczk/CaDence/archive/refs/heads/main.zip}"
   if [ "$(uname -s)" != "Darwin" ]; then
     echo "This line is for Macs. On Windows, download the ZIP and double-click INSTALL_WINDOWS.bat." >&2
     exit 1
   fi
-  TMP_GET="$(mktemp -d "${TMPDIR:-/tmp}/ineuron-netsync.XXXXXX")"
+  TMP_GET="$(mktemp -d "${TMPDIR:-/tmp}/cadence.XXXXXX")"
   trap 'rm -rf "$TMP_GET"' EXIT
 
   echo "Downloading CaDence..."

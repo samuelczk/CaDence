@@ -1,9 +1,8 @@
 # How to install and use CaDence
 
-> **The name changed.** CaDence was called *iNeuron-NetSync* until December 2026. The
-> download is still named `iNeuron-NetSync-main`, and a computer that was set up under
-> the old name keeps its folder (`iNeuron-NetSync` where this guide says `CaDence`).
-> Nothing has to be installed again.
+> **The name changed.** CaDence was called *iNeuron-NetSync* until December 2026. A
+> computer that was set up under the old name keeps its folder (`iNeuron-NetSync` where
+> this guide says `CaDence`), and nothing has to be installed again.
 
 This guide takes you from **nothing installed** to **analysed recordings**. You do not
 need to know anything about programming or GitHub. Follow the steps in order. After
@@ -42,20 +41,20 @@ indicator, contact us first: the spike-inference model has to match the indicato
 
 ### Step W1 — Download the pipeline
 
-1. Click this link: **<https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip>**
-   A file named `iNeuron-NetSync-main.zip` downloads (a small file, under 1 MB).
+1. Click this link: **<https://github.com/samuelczk/CaDence/archive/refs/heads/main.zip>**
+   A file named `CaDence-main.zip` downloads (a small file, under 1 MB).
    No GitHub account is needed.
 2. Open your **Downloads** folder. **Right-click** the ZIP file → **Properties**. At the
    bottom of the *General* tab, tick **Unblock** (if it is there) → **OK**.
    *(This tells Windows the file is safe and avoids security warnings later.)*
 3. Right-click the ZIP file again → **Extract All…** → **Extract**.
 
-> ✅ **You should see** a folder named `iNeuron-NetSync-main`. Inside it are
+> ✅ **You should see** a folder named `CaDence-main`. Inside it are
 > files such as `INSTALL_WINDOWS.bat`, `HOW_TO_INSTALL.md` and `README.md`.
 
 ### Step W2 — Run the installer
 
-1. Open the `iNeuron-NetSync-main` folder.
+1. Open the `CaDence-main` folder.
 2. **Double-click `INSTALL_WINDOWS.bat`.**
    (If Windows hides file endings, it shows as `INSTALL_WINDOWS` with a gear icon.)
 3. If a blue box says **"Windows protected your PC"**, click **More info** → **Run anyway**.
@@ -95,7 +94,7 @@ Press **⌘ Command + Space**, type `Terminal`, press **Return**.
 1. Copy this whole line:
 
    ```
-   curl -fsSL https://raw.githubusercontent.com/samuelczk/iNeuron-NetSync/main/install/get_mac.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/samuelczk/CaDence/main/install/get_mac.sh | bash
    ```
 
 2. Click in the Terminal window, press **⌘ Command + V**, then **Return**. It downloads
@@ -103,7 +102,7 @@ Press **⌘ Command + Space**, type `Terminal`, press **Return**.
 3. **Leave the window open** while it works through 7 steps.
 
 *Prefer not to paste a line?* Download the
-[ZIP](https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip) and
+[ZIP](https://github.com/samuelczk/CaDence/archive/refs/heads/main.zip) and
 double-click it if it does not unpack by itself. In Terminal, type `bash` and **one space**,
 **drag** the file `INSTALL_MAC.sh` from the unpacked folder into the window, and press
 **Return**. It does exactly the same.
