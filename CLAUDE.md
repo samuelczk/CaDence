@@ -1,10 +1,19 @@
-# iNeuron-NetSync — repo guide
+# CaDence — repo guide
+
+**Name:** CaDence since 2026-12-27 (Ca = calcium, cadence = rhythm); before that
+iNeuron-NetSync. The GitHub address is `samuelczk/CaDence` (the old address forwards).
+Still under the old name ON PURPOSE: this folder on the lab Mac, and the files shared
+byte-for-byte with the lab (two of them mention it in comments). New installs go to
+`~/CaDence` / `C:\CaDence`; an install made under the old name is found and used where
+it is (both installers, both apps). `CNP_*` variable names are unchanged.
 
 Shareable, CPU-only distribution of the calcium pipeline for OTHER LABS (non-programmers).
 Main path: the **one-click install** (`INSTALL_WINDOWS.bat` / `INSTALL_MAC.sh` → `install/`)
 builds four pinned conda envs (suite2p, cascade, analysis, gui) in a private Miniforge, and
-the GUI's "From microscope files" mode runs all three stages over a folder of TIFs via
-`tools/analyze_folder.py`. User guide: `HOW_TO_INSTALL.md` (plain language — keep it that
+the GUI's **Analyze my movies** page runs all three stages over a folder of TIFs via
+`tools/analyze_folder.py`; **Compare my groups** runs `tools/compare_plate.py`. The Suite2p
+modes sit behind "Show advanced tools". `docs/index.html` is the simple web page for
+newcomers (GitHub Pages from `/docs`; its pictures are real screenshots of the example). User guide: `HOW_TO_INSTALL.md` (plain language — keep it that
 way). Docker (stages 2–3 only) is a secondary path. Public repo. The full *scientific*
 context lives in the parent project's `CLAUDE.md`, not here.
 
@@ -21,6 +30,35 @@ context lives in the parent project's `CLAUDE.md`, not here.
   version (quadrant pooling `<well>_s1..s4` → one whole-well value, `--min-active 5` for
   synchrony/burst/team rows) + accepting `<rec>_metrics.xlsx` names; on plates 2354 and 09-28
   it writes the same comparison workbook as the lab tool (0 differing rows, 2026-10-10).
+  2026-12-27: lab's row/well groups ported; the only other difference is that the burst row
+  names the real movie length (identical wording for 3-min movies).
+- `pipeline/run_group.py` (repo-native) pools `<well>_s1..` with the same rules
+  (`pool_positions`); keep the two in step. It reads the event-gated STTC rows; until
+  2026-12-27 it looked for a retired section name and left synchrony blank.
+- `app/` — **the app** (2026-12-27, Mac first; not released; Windows program written, see the end of this bullet): one
+  window instead of browser + Terminal. `engine.py` (all logic, plain functions) + `server.py`
+  (Python's own http.server on 127.0.0.1, key + header checks; do NOT add a web-server
+  package: a fresh `gui` env has none) + `web/` (hand-written screens, no libraries) +
+  `mac/` (Swift window, first-open setup that runs `install/install_mac.sh` with `CNP_APP=1`
+  behind a progress bar parsed from its `==> N/7` lines — keep that wording — and
+  `build_mac.sh` → git-ignored `dist/`). It starts the same tools and writes the same run
+  files as `gui/app.py`, so the two interoperate. `tools/viewer_data.py` rebuilds traces and
+  firing times for the cell viewer with `pipeline_fixes` and self-checks against the
+  workbook. `movie.py` (small playable copy of a movie, `plane0/viewer_movie.bin`), `plate_report.py`
+  (one-page HTML report in RESULTS), `queue_runner.py` (waiting list). The first-open setup
+  was run for real on 2026-12-27 (self-test passed). `tests/test_app.py` (gui env).
+  **Windows:** `app/windows/Launcher.cs` (C# 5, plain ASCII, .NET Framework 4.5 = nothing to
+  install) runs `install/install_windows.ps1` hidden with `CNP_APP=1` behind a progress bar
+  read from its `==> N/7` / `building <name>` / `STOPPED:` / `INSTALLATION COMPLETE` lines
+  (keep that wording), then shows the server in Edge "app" mode and asks it to stop with
+  `/call/quit`. `build_windows.sh` builds the `.exe` on a Mac with Mono. **Passed on a real Windows
+  on 2026-12-27** (GitHub's Windows machine, job `windows-app` in
+  `.github/workflows/install-test.yml`, run 52062866385): built with Windows' own compiler,
+  set itself up from nothing in 9 minutes, opened in Edge, and exited when the window was
+  closed. Nobody has clicked through it by hand on a PC yet (folder picker, a real analysis).
+  Details: `app/README.md`.
+- `tools/make_example_movies.py` — the six synthetic movies behind "Use the example movies"
+  (row B in sync, row C not). `tests/test_gui.py` (gui env) clicks through the page.
 - **Stage 1b — cells by size** (adopted in the parent 2026-10-10): every Suite2p ROI with
   equivalent diameter ≥ the profile's `min_cell_diameter_um` (default 8) is a cell; Suite2p's
   classifier is ignored (always on, at chance on iNeurons, skew-lookup off-by-one). Pixel size
@@ -47,7 +85,8 @@ context lives in the parent project's `CLAUDE.md`, not here.
   meanImg/max_proj built like `detection_wrapper` (no registration, first N frames). On B05 its
   images match Suite2p's (r = 1.0 mean, 0.994 max_proj).
 - `install/` — `install_windows.ps1` (must stay ASCII: PowerShell 5.1), `install_mac.sh`,
-  `self_test.py`. Version pins live in BOTH installers AND `self_test.py` EXPECTED — change
+  `get_mac.sh` (the one-line Mac install: downloads the ZIP and runs `INSTALL_MAC.sh`;
+  `CNP_ZIP_URL=file://…` tests it without GitHub), `self_test.py`. Version pins live in BOTH installers AND `self_test.py` EXPECTED — change
   all three together. They equal the parent project's verified envs.
 - `docker/` (Dockerfile, `bake_models.py`, `run.sh`/`run.bat`, README — the image is NOT
   published; users must build it), `envs/` (Docker/manual only — NOT used by the

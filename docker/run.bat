@@ -3,7 +3,7 @@ REM End-user wrapper (Windows). Usage: run.bat "C:\path\to\recording"
 REM The folder must contain a suite2p\ subfolder and a config.json.
 REM You can also drag-and-drop the recording folder onto this file.
 
-set IMAGE=ghcr.io/samuelczk/ineuron-netsync:latest
+set IMAGE=ghcr.io/samuelczk/cadence:latest
 
 if "%~1"=="" (
   echo Usage: run.bat "C:\path\to\recording"

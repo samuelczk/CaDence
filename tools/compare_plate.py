@@ -21,8 +21,12 @@ quadrants with >= --min-active active cells (default 5), because a network stati
 2-3 cells is noise. The Quadrants tab lists what was used. The unit of the statistics is
 the WELL.
 
-The plate map is given by well COLUMN number (the digits after the row letter):
-    python tools/compare_plate.py "/path/to/plate" --group WT=02,03 --group KCNT1=04,05
+The plate map is given by well COLUMN number (the digits after the row letter), by ROW
+letter, or by exact well, mixed freely within a group:
+    python tools/compare_plate.py "/path/to/plate" --group WT=02,03 --group KCNT1=04,05   # columns
+    python tools/compare_plate.py "/path/to/plate" --group WT=B,D,F --group KCNT1=C,E,G   # rows
+    python tools/compare_plate.py "/path/to/plate" --group WT=B02,C03 --group KCNT1=D04,E05         # wells
+A well picked by two groups is an error, not a silent double count.
 
 Run in the suite2p_analysis env. Reads only; never changes a well's own workbook.
 """
@@ -150,14 +154,49 @@ def pool_well(quads, sheets, n_quads_total, min_active):
     key.loc[key["Measure"] == "Network bursts", "Measure"] = "Network bursts (per 3-min quadrant)"
     return key, bursts, len(sq), {q: q in sq for q in quads}
 
+TOKEN_RE = re.compile(r"^(?:([A-H])|([0-9]{1,2})|([A-H])([0-9]{1,2}))$")
+
+
 def parse_groups(specs):
+    """--group NAME=tokens -> {NAME: [token, ...]}. A token is a column number ('02'),
+    a row letter ('B') or one well ('B02'); in_group says which wells each one picks."""
     groups = {}
     for spec in specs:
-        name, _, cols = spec.partition("=")
-        if not name or not cols:
-            sys.exit(f"bad --group {spec!r}; expected NAME=02,03")
-        groups[name.strip()] = [c.strip().zfill(2) for c in cols.split(",") if c.strip()]
+        name, _, toks = spec.partition("=")
+        if not name.strip() or not toks.strip():
+            sys.exit(f"bad --group {spec!r}; expected NAME=02,03 (columns), "
+                     f"NAME=B,D (rows) or NAME=B02,C03 (wells)")
+        out = []
+        for t in (t.strip().upper() for t in toks.split(",")):
+            if not t:
+                continue
+            m = TOKEN_RE.match(t)
+            if not m:
+                sys.exit(f"bad --group entry {t!r} in {spec!r}: use a column number (02), "
+                         f"a row letter (B) or a well (B02)")
+            row, col, wrow, wcol = m.groups()
+            if row:
+                out.append(row)
+            elif col:
+                out.append(col.zfill(2))
+            else:
+                out.append(wrow + wcol.zfill(2))
+        groups[name.strip()] = out
     return groups
+
+
+def in_group(well, toks):
+    """True if the well (e.g. 'C04') is picked by column '04', row 'C' or well 'C04'."""
+    return any(well == t or (t.isdigit() and well[1:] == t) or (t.isalpha() and well[0] == t)
+               for t in toks)
+
+
+def describe_group(toks):
+    """Plate-map text for the Notes tab, e.g. 'wells in column 02, 03' or 'wells in row B, D'."""
+    parts = [("wells in column ", [t for t in toks if t.isdigit()]),
+             ("wells in row ", [t for t in toks if t.isalpha()]),
+             ("wells ", [t for t in toks if not t.isdigit() and not t.isalpha()])]
+    return " + ".join(label + ", ".join(v) for label, v in parts if v)
 
 
 def parse_value(v):
@@ -198,7 +237,7 @@ def layout(groups, wells_found):
     """Column plan: [(kind, group, well_or_stat)], data starts at column 2."""
     plan = []
     for g, cols in groups.items():
-        members = [w for w in wells_found if w[1:] in cols]
+        members = [w for w in wells_found if in_group(w, cols)]
         for w in members:
             plan.append(("well", g, w))
         plan.append(("mean", g, members))
@@ -392,8 +431,9 @@ def make_graphs(graph_dir, pname, groups, gw, key_rows, tests):
                     fontsize=9, color=ink)
             ax.set_ylim(lo, y + 0.16 * span)
         else:
-            ax.set_xlabel(f"not tested: fewer than {MIN_N_TEST} wells in a group",
-                          fontsize=8.5, color=muted, style="italic")
+            why = res if isinstance(res, str) and "needs >=" not in res else \
+                f"not tested: fewer than {MIN_N_TEST} wells in a group"
+            ax.set_xlabel(why, fontsize=8.5, color=muted, style="italic")
         fig.tight_layout()
         safe = re.sub(r"[^A-Za-z0-9]+", "_", m).strip("_")[:50]
         path = graph_dir / f"{k:02d}_{safe}.png"
@@ -408,7 +448,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("plate", help="Plate folder holding the <well>/suite2p/plane0 folders.")
     ap.add_argument("--group", action="append", required=True,
-                    help="NAME=column numbers, e.g. WT=02,03 (repeat per group).")
+                    help="NAME=columns, rows or wells, e.g. WT=02,03 or WT=B,D,F or "
+                         "WT=B02,C03 (repeat per group).")
     ap.add_argument("--out", default=None, help="Output path (default: inside the plate folder).")
     ap.add_argument("--min-active", type=int, default=5,
                     help="Positions need at least this many active cells to count toward "
@@ -430,9 +471,14 @@ def main():
         sys.exit(f"No <well>_metrics.xlsx or {pname}_<well>_metrics.xlsx found under {plate}")
     multi = any(POS_RE.match(r) for r in books)
     well_of = (lambda rid: POS_RE.match(rid).group(1) if POS_RE.match(rid) else rid)
-    in_map = (lambda w: any(w[1:] in c for c in groups.values()))
+    in_map = (lambda w: any(in_group(w, t) for t in groups.values()))
     unmapped = sorted({well_of(r) for r in books if not in_map(well_of(r))})
     recs = sorted(r for r in books if in_map(well_of(r)))
+    clash = {w: [g for g, t in groups.items() if in_group(w, t)] for w in {well_of(r) for r in recs}}
+    clash = {w: gs for w, gs in sorted(clash.items()) if len(gs) > 1}
+    if clash:
+        sys.exit("These wells are in more than one group - fix the plate map: "
+                 + "; ".join(f"{w} ({', '.join(gs)})" for w, gs in clash.items()))
 
     key_rec, bursts_rec, prov_rec, sheets = {}, {}, {}, {}
     for rid in recs:
@@ -444,7 +490,8 @@ def main():
         txt = p.read_text() if p.exists() else ""
         prov_rec[rid] = {k: (re.search(rf"^{k}: (.*)$", txt, re.M) or [None, "?"])[1]
                          for k in ("pipeline_fixes_sha256_12", "template_sha256_12",
-                                   "event_source", "cascade_model", "generated")}
+                                   "event_source", "cascade_model", "generated",
+                                   "acquisition_fps")}
 
     wells = sorted({well_of(r) for r in recs}, key=lambda w: (w[1:], w[0]))  # column, row
     key, bursts, prov, n_sync, pos_rows = {}, {}, {}, {}, []
@@ -471,6 +518,16 @@ def main():
     else:
         for w in wells:
             key[w], bursts[w], prov[w] = key_rec[w], bursts_rec[w], prov_rec[w]
+    # The lab films 3 min per quadrant; other labs may not, so name the real movie length.
+    mins = {parse_value(dict(zip(key_rec[r]["Measure"], key_rec[r]["Value"]))
+                        .get("Recording length (min)"))[0] for r in recs}
+    mins = {round(m, 1) if isinstance(m, float) else None for m in mins}
+    movie = f"{next(iter(mins)):g}-min " if len(mins) == 1 and None not in mins else ""
+    burst_row = f"Network bursts (per {movie}quadrant)"
+    if multi:
+        for w in wells:
+            key[w]["Measure"] = key[w]["Measure"].replace(
+                "Network bursts (per 3-min quadrant)", burst_row)
 
     ref = key[wells[0]]
     measures = list(ref["Measure"])
@@ -542,7 +599,7 @@ def main():
                            f"Synchrony, burst and team rows use only quadrants "
                            f"with >= {args.min_active} active cells (see Notes for which).",
              italic=True, border=False)
-    cell(ws, r + 2, 1, "Cell teams: 'underpowered' = too many active cells for a 3-min recording "
+    cell(ws, r + 2, 1, f"Cell teams: 'underpowered' = too many active cells for a {movie}recording "
                        "(needs active cells <= 20% of the 0.5 s time bins), so the group mean "
                        "covers only the wells where the test ran.", italic=True, border=False)
 
@@ -622,7 +679,7 @@ def main():
              "are used. Quadrants were filmed one after another, so bursts in different quadrants "
              "are separate events and are never lined up by time. Wells differ in how many quadrants were "
              "usable (Key Numbers, '...measured from how many cells'), so for comparing wells use "
-             "'Network bursts (per 3-min quadrant)' on Key Numbers.", italic=True, border=False)
+             f"'{burst_row}' on Key Numbers.", italic=True, border=False)
 
     # ------------------------------------------------------------ Statistics + Graphs
     gw = {g: [w for k, gg, w in plan if k == "well" and gg == g] for g in groups}
@@ -640,13 +697,27 @@ def main():
 
     # ------------------------------------------------------------ Notes
     nt = book.create_sheet("Notes")
+    # Recording length and frame rate come from the recordings themselves (they used to be
+    # hard-coded as 3.0 min / 10 Hz, which is wrong for e.g. the 4-min plate 2516).
+    lens = {parse_value(dict(zip(key_rec[r]["Measure"], key_rec[r]["Value"]))
+                        .get("Recording length (min)"))[0] for r in recs}
+    fpss = {prov_rec[r]["acquisition_fps"] for r in recs}
+    try:
+        fps_txt = " or ".join(f"{float(f):g}" for f in sorted(fpss, key=float)) + " Hz"
+    except ValueError:
+        fps_txt = "an unrecorded frame rate"
+    if len(lens) == 1 and isinstance(next(iter(lens)), float):
+        rec_txt = f"every well {next(iter(lens)):.1f} min at {fps_txt} (so recording length is left out)"
+    else:
+        rec_txt = (f"recording lengths differ between wells ({', '.join(str(x) for x in lens)} min) "
+                   f"at {fps_txt} - see each well's own workbook")
     rows = [("Plate", pname),
             ("Made", datetime.now().strftime("%Y-%m-%d %H:%M")),
             ("Plate map (from the user)",
-             "; ".join(f"{g} = wells in column {', '.join(c)}" for g, c in groups.items())),
+             "; ".join(f"{g} = {describe_group(c)}" for g, c in groups.items())),
             ("Wells included", ", ".join(wells)),
             ("Wells found but not in the plate map", ", ".join(unmapped) or "none"),
-            ("Recording", "every well 3.0 min at 10 Hz (so recording length is left out)"),
+            ("Recording", rec_txt),
             ("Caveat",
              "At 10 Hz, CASCADE-based activity numbers (% active, firing rates) depend on the "
              "spike model; synchrony and burst results are robust to it."),

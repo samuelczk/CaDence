@@ -16,7 +16,7 @@ image is not published**, so build it yourself once (below). You also need:
 From the repository's top folder, with Docker running:
 
 ```
-docker build -f docker/Dockerfile -t ghcr.io/samuelczk/ineuron-netsync:latest .
+docker build -f docker/Dockerfile -t ghcr.io/samuelczk/cadence:latest .
 ```
 
 `docker/run.sh` (macOS/Linux) and `docker/run.bat` (Windows) then run it on one recording
@@ -44,7 +44,7 @@ docker\run.bat "C:\path\to\recording"
 ## Verify
 
 ```
-docker run --rm ghcr.io/samuelczk/ineuron-netsync:latest --help
+docker run --rm ghcr.io/samuelczk/cadence:latest --help
 ```
 
 should print the pipeline usage.

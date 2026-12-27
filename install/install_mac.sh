@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================================
-# iNeuron-NetSync - one-command installer for macOS
+# CaDence - one-command installer for macOS
 #
 # What it does (nothing outside the folders named here is touched; no password):
-#   1. Puts a private copy of Python ("Miniforge") in   ~/iNeuron-NetSync/conda
+#   1. Puts a private copy of Python ("Miniforge") in   ~/CaDence/conda
 #      - separate from any Python/conda you already have, so it cannot break them.
 #   2. Builds the four environments the pipeline needs, at the exact versions the
 #      reference numbers were produced with:
@@ -13,8 +13,8 @@
 #        gui       the point-and-click window
 #   3. Downloads CASCADE into ~/Cascade with its two jGCaMP8 models, and the
 #      Cellpose cell-detection model into ~/.cellpose.
-#   4. Copies the pipeline code to ~/iNeuron-NetSync/code.
-#   5. Puts an "iNeuron-NetSync" launcher on your Desktop.
+#   4. Copies the pipeline code to ~/CaDence/code.
+#   5. Puts a "CaDence" launcher on your Desktop.
 #   6. Runs a self-test on built-in synthetic data and says PASSED or FAILED.
 #
 # Safe to run again: finished steps are skipped. Run it again after downloading a
@@ -25,7 +25,13 @@
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"      # the downloaded pipeline
-BASE="${CNP_BASE:-$HOME/iNeuron-NetSync}"
+OLD_NAME="iNeuron-NetSync"                                 # this program's name until 2026-12-27
+BASE="${CNP_BASE:-$HOME/CaDence}"
+# A Mac that was set up under the old name keeps that folder: the tools in it (about
+# 4 GB) cannot be moved, and nobody should have to download them twice.
+if [ -z "${CNP_BASE:-}" ] && [ ! -d "$HOME/CaDence/conda" ] && [ -d "$HOME/$OLD_NAME/conda/envs" ]; then
+  BASE="$HOME/$OLD_NAME"
+fi
 CONDA_HOME="$BASE/conda"
 CODE="$BASE/code"
 CASCADE_DIR="$HOME/Cascade"
@@ -43,7 +49,7 @@ warn() { printf '%s\n' "  ${cy}NOTE${c0}  $*"; }
 die()  { printf '\n%s\n' "  ${cr}STOPPED${c0} $*" >&2
          printf '%s\n' "  The full log is in: $LOG" >&2; exit 1; }
 
-echo "iNeuron-NetSync installer - $(date)"
+echo "CaDence installer - $(date)"
 echo "Installing into: $BASE"
 
 # ---------------------------------------------------------------- 1. checks
@@ -170,24 +176,34 @@ if [ "$SRC" != "$CODE" ]; then
   ok "code copied to $CODE"
 fi
 
-LAUNCHER="$BASE/iNeuron-NetSync.command"
+LAUNCHER="$BASE/CaDence.command"
 cat > "$LAUNCHER" <<EOF
 #!/bin/bash
-# Opens iNeuron-NetSync in your web browser.
+# Opens CaDence in your web browser.
 # Keep this window open while you work; closing it closes the program.
 export CNP_CONDA_BASE="$CONDA_HOME"
 export PYTHONUTF8=1
 export STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 mkdir -p "\$HOME/.streamlit"
 [ -f "\$HOME/.streamlit/credentials.toml" ] || printf '[general]\nemail = ""\n' > "\$HOME/.streamlit/credentials.toml"
-echo "Starting iNeuron-NetSync - your browser will open in a moment."
+echo "Starting CaDence - your browser will open in a moment."
 echo "Keep this window open while you use it. Close it when you are done."
 exec "$(env_py gui)" -m streamlit run "$CODE/gui/app.py" --server.address localhost --server.headless false --client.toolbarMode minimal
 EOF
 chmod +x "$LAUNCHER"
-if [ -d "$HOME/Desktop" ]; then
-  cp "$LAUNCHER" "$HOME/Desktop/iNeuron-NetSync.command"
-  ok "launcher placed on the Desktop: \"iNeuron-NetSync\""
+if [ "${CNP_APP:-}" = "1" ]; then                # run by the Mac app, which is its own launcher
+  ok "program in place"
+elif [ -d "$HOME/Desktop" ]; then
+  cp "$LAUNCHER" "$HOME/Desktop/CaDence.command"
+  # The launcher this installer made under the old name: gone from the install, and from
+  # the Desktop too if what lies there is still that very file.
+  if [ -f "$BASE/$OLD_NAME.command" ]; then
+    if [ -f "$HOME/Desktop/$OLD_NAME.command" ] && cmp -s "$BASE/$OLD_NAME.command" "$HOME/Desktop/$OLD_NAME.command"; then
+      rm -f "$HOME/Desktop/$OLD_NAME.command"
+    fi
+    rm -f "$BASE/$OLD_NAME.command"
+  fi
+  ok "launcher placed on the Desktop: \"CaDence\""
 else
   ok "launcher: $LAUNCHER"
 fi
@@ -199,8 +215,10 @@ if [ "${CNP_SKIP_SELFTEST:-}" = "1" ]; then      # used only by the automatic Gi
 fi
 if CNP_CONDA_BASE="$CONDA_HOME" PYTHONUTF8=1 "$(env_py analysis)" "$CODE/install/self_test.py"; then
   printf '\n%s\n' "${cg}${c1}INSTALLATION COMPLETE - self-test PASSED.${c0}"
-  echo "To start: double-click \"iNeuron-NetSync\" on your Desktop."
-  echo "The guide (HOW_TO_INSTALL.md) explains what to do next."
+  if [ "${CNP_APP:-}" != "1" ]; then
+    echo "To start: double-click \"CaDence\" on your Desktop."
+    echo "The guide (HOW_TO_INSTALL.md) explains what to do next."
+  fi
 else
   die "The self-test FAILED (details above). Send the file $LOG to the pipeline's maintainers."
 fi

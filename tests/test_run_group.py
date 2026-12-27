@@ -148,6 +148,130 @@ def test_mixed_detection_warns():
     print("PASS test_mixed_detection_warns")
 
 
+def _make_current_workbook(path, *, cells, active, rate, z, excess, gated_cells, bursts,
+                           biggest=0.5, fc_ok=True):
+    """The Summary names today's pipeline really writes (event-gated STTC)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+    gated, burst = "Synchrony - STTC (PRIMARY, event-gated)", "Network bursts"
+    fc, asm = "Functional connectivity graph (FDR)", "Cell assemblies (PCA+MP+ICA)"
+    for row in [("Section", "Metric", "Value"),
+                ("Recording", "n_cells_analyzed", cells), ("Recording", "n_active_cells", active),
+                ("Recording", "percent_active_cells", 100 * active / cells),
+                ("Recording", "fps", 10), ("Recording", "duration_min", 3.0),
+                ("Events", "event_signal_source", "CASCADE discrete spikes (calibrated)"),
+                ("Events", "total_events_detected", active * 10),
+                ("Event rate (active,/min)", "mean", rate),
+                (gated, "STTC_z_gated", z), (gated, "STTC_excess_gated", excess),
+                (gated, "mean_STTC_gated", excess),
+                (gated, "n_cell_pairs_gated", gated_cells * (gated_cells - 1) / 2),
+                ("Synchrony - STTC (all pairs, secondary)", "STTC_z_vs_chance", 999),
+                (fc, "mean_degree", 7), (fc, "edge_density", 0.1), (fc, "edges_detectable_at_all", fc_ok),
+                (asm, "n_cells_in_an_assembly", 0), (asm, "power_ok_T_gg_N", False),
+                (burst, "n_bursts_shuffle_p99", bursts), (burst, "max_coactive_fraction", biggest),
+                (burst, "fraction_cells_in_significant_bursts", 0.5)]:
+        ws.append(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+
+
+def _sheet_rows(path, sheet):
+    rows = list(openpyxl.load_workbook(path)[sheet].iter_rows(values_only=True))
+    return [dict(zip(rows[0], r)) for r in rows[1:]]
+
+
+def test_reads_todays_synchrony_names():
+    """The primary synchrony is the event-gated one. (It was read under a retired name, so
+    these rows came out empty.) Numbers a workbook calls unmeasurable must stay blank."""
+    with tempfile.TemporaryDirectory() as d:
+        wb = Path(d) / "B02_metrics.xlsx"
+        _make_current_workbook(wb, cells=50, active=20, rate=6, z=12.5, excess=0.3,
+                               gated_cells=10, bursts=4, fc_ok=False)
+        out = Path(d) / "cmp.xlsx"
+        build_comparison([{"path": str(wb), "group": "WT"}], out)
+        r = _sheet_rows(out, "Per recording")[0]
+        assert r["STTC z vs chance (primary)"] == 12.5 and r["STTC excess over chance"] == 0.3, r
+        assert r["FC mean degree"] is None and r["Cells in assemblies"] is None, r
+    print("PASS test_reads_todays_synchrony_names")
+
+
+def _quarter_plate(d):
+    """Well B02 in four quarters (one nearly silent), wells B03 and C02 in two."""
+    mk = lambda rid, **k: _make_current_workbook(
+        d / "plate" / rid / "suite2p" / "plane0" / f"{rid}_metrics.xlsx", **k)
+    mk("B02_s1", cells=100, active=50, rate=10, z=10, excess=0.4, gated_cells=5, bursts=6)   # 10 pairs
+    mk("B02_s2", cells=100, active=10, rate=4, z=20, excess=0.1, gated_cells=6, bursts=2)    # 15 pairs
+    mk("B02_s3", cells=100, active=20, rate=7, z=30, excess=0.2, gated_cells=11, bursts=1)   # 55 pairs
+    mk("B02_s4", cells=100, active=2, rate=1, z=99, excess=0.9, gated_cells=2, bursts=90, biggest=1.0)
+    for rid in ("B03_s1", "B03_s2", "C02_s1", "C02_s2"):
+        mk(rid, cells=10, active=5, rate=2, z=1, excess=0.0, gated_cells=5, bursts=0)
+    return _scan_workbooks(d / "plate")
+
+
+def test_quarters_of_a_well_count_once():
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        books = _quarter_plate(d)
+        assert len(books) == 8
+        out = d / "cmp.xlsx"
+        build_comparison([{"path": str(p), "group": "WT" if p.name[0] == "B" else "KO"}
+                          for p in books], out)
+        rows = {r["Well"]: r for r in _sheet_rows(out, "Per recording")}
+        assert sorted(rows) == ["B02", "B03", "C02"], rows
+        w = rows["B02"]
+        near = lambda a, b: abs(a - b) < 1e-9
+        assert w["Cells analyzed"] == 400 and w["Active cells"] == 82, w
+        assert near(w["% active cells"], 20.5), w
+        assert near(w["Event rate (active, /min)"], (50*10 + 10*4 + 20*7 + 2*1) / 82), w
+        # synchrony and bursts: the 2-cell quarter is left out, the rest weighted by pairs
+        assert near(w["STTC excess over chance"], (10*0.4 + 15*0.1 + 55*0.2) / 80), w
+        assert near(w["Network bursts (sig.)"], 3.0) and w["Max coactive fraction"] == 0.5, w
+        assert w["Quarters"].startswith("4 quarters pooled; 3 used"), w
+        n = {r["Group"]: r["n"] for r in _sheet_rows(out, "By group") if r["Metric"] == "Cells analyzed"}
+        assert n == {"WT": 2, "KO": 1}, f"n must be wells, not quarters: {n}"
+    print("PASS test_quarters_of_a_well_count_once")
+
+
+def test_quarters_split_between_groups_is_refused():
+    with tempfile.TemporaryDirectory() as d:
+        books = _quarter_plate(Path(d))
+        try:
+            build_comparison([{"path": str(p), "group": p.stem[4:6]} for p in books],
+                             Path(d) / "cmp.xlsx")
+        except GroupError as e:
+            assert "same well" in str(e), e
+            print("PASS test_quarters_split_between_groups_is_refused")
+            return
+        raise AssertionError("one well in two groups must be refused")
+
+
+def test_same_well_on_two_plates_is_two_wells():
+    with tempfile.TemporaryDirectory() as d:
+        d, items = Path(d), []
+        for plate in ("P1", "P2"):
+            for q in ("B02_s1", "B02_s2"):
+                p = d / plate / q / "suite2p" / "plane0" / f"{q}_metrics.xlsx"
+                _make_current_workbook(p, cells=10, active=5, rate=2, z=1, excess=0.1,
+                                       gated_cells=5, bursts=1)
+                items.append({"path": str(p), "group": "WT"})
+        out = d / "cmp.xlsx"
+        build_comparison(items, out)
+        assert [r["Well"] for r in _sheet_rows(out, "Per recording")] == ["P1 B02", "P2 B02"]
+    print("PASS test_same_well_on_two_plates_is_two_wells")
+
+
+def test_old_and_new_synchrony_are_not_mixed_silently():
+    with tempfile.TemporaryDirectory() as d:
+        a, b, out = Path(d) / "a.xlsx", Path(d) / "b.xlsx", Path(d) / "cmp.xlsx"
+        _make_metrics_workbook(a, pct_active=10, sttc_z=2.0)
+        _make_current_workbook(b, cells=50, active=20, rate=6, z=12.5, excess=0.3, gated_cells=10, bursts=4)
+        build_comparison([{"path": str(a), "group": "x"}, {"path": str(b), "group": "y"}], out)
+        how = "\n".join(str(r[0]) for r in openpyxl.load_workbook(out)["How to read"].iter_rows(values_only=True) if r[0])
+        assert "different versions of the pipeline" in how, how
+    print("PASS test_old_and_new_synchrony_are_not_mixed_silently")
+
+
 def test_guess_group():
     assert _guess_group("x/SS9_KOLFs/2169_metrics.xlsx") == "jGCaMP8s"
     assert _guess_group("x/SS10_thing/6_metrics.xlsx") == "jGCaMP8f"
@@ -163,4 +287,9 @@ if __name__ == "__main__":
     test_guess_group()
     test_scan_counts_each_recording_once()
     test_mixed_detection_warns()
+    test_reads_todays_synchrony_names()
+    test_quarters_of_a_well_count_once()
+    test_quarters_split_between_groups_is_refused()
+    test_same_well_on_two_plates_is_two_wells()
+    test_old_and_new_synchrony_are_not_mixed_silently()
     print("\nALL run_group TESTS PASSED")

@@ -23,11 +23,17 @@ Contract (kept stable for the GUI):
 CLI:
     python -m pipeline.run_group --scan PARENT [--out OUT.xlsx]
     python -m pipeline.run_group WB1.xlsx:GroupA WB2.xlsx:GroupA WB3.xlsx:GroupB
+
+Quarters of a well: recordings named <well>_s1 .. <well>_s4 in one folder are the same
+well filmed at several positions. They are pooled into ONE row (see pool_positions), so
+the "n" of every statistic is wells, never quarters. For one whole plate, prefer
+tools/compare_plate.py: it pools the same way and also draws a graph per measure.
 """
 from __future__ import annotations
 
 import argparse
 import os
+import re
 from pathlib import Path
 
 import openpyxl
@@ -45,9 +51,9 @@ SUMMARY_METRICS = [
     ("Events",    "event_signal_source",               "Event source",                "text"),
     ("Events",    "total_events_detected",             "Total events",                "int"),
     ("Event rate (active,/min)", "mean",               "Event rate (active, /min)",   "num"),
-    ("Synchrony - STTC (primary)", "STTC_z_vs_chance", "STTC z vs chance (primary)",  "num"),
-    ("Synchrony - STTC (primary)", "STTC_excess_over_chance", "STTC excess over chance", "num"),
-    ("Synchrony - STTC (primary)", "mean_STTC",        "STTC mean (raw)",             "num"),
+    ("Synchrony - STTC (PRIMARY, event-gated)", "STTC_z_gated", "STTC z vs chance (primary)", "num"),
+    ("Synchrony - STTC (PRIMARY, event-gated)", "STTC_excess_gated", "STTC excess over chance", "num"),
+    ("Synchrony - STTC (PRIMARY, event-gated)", "mean_STTC_gated", "STTC mean (raw)",      "num"),
     ("Synchrony - Pearson (secondary)", "mean_pearson_dff", "Pearson mean (secondary)", "num"),
     ("Population coupling (Okun)", "mean_population_coupling", "Population coupling",   "num"),
     ("Functional connectivity graph (FDR)", "edge_density", "FC edge density",         "num"),
@@ -60,6 +66,17 @@ SUMMARY_METRICS = [
 
 # The numeric metrics that get group means/SD and a contrast (event source excluded).
 NUMERIC_KINDS = {"int", "num", "pct"}
+
+# Workbooks made before the event-gated STTC existed keep synchrony over ALL cell pairs
+# under these names. Read them, but never mix the two kinds without saying so.
+GATED = "Synchrony - STTC (PRIMARY, event-gated)"
+OLD_STTC = {"STTC_z_gated": "STTC_z_vs_chance", "STTC_excess_gated": "STTC_excess_over_chance",
+            "mean_STTC_gated": "mean_STTC"}
+OLD_STTC_SECTION = "Synchrony - STTC (primary)"
+
+# One well filmed at several positions: C02_s1 .. C02_s4 (same rule as compare_plate.py).
+POS_RE = re.compile(r"^([A-H][0-9]{2})_s([0-9]+)$")
+MIN_ACTIVE = 5      # a quarter needs this many active cells to count toward synchrony/bursts
 
 
 class GroupError(Exception):
@@ -178,6 +195,100 @@ def detection_of(xlsx_path) -> tuple[str, tuple | None]:
         return "unknown", None
 
 
+def _is_false(v) -> bool:
+    """A Summary cell that says False (stored by Excel as False, 0 or 'False')."""
+    return v is not None and str(v).strip().lower() in ("false", "0", "0.0")
+
+
+def _folder_of(xlsx_path) -> Path:
+    """The folder a recording belongs to (its plate), wherever its workbook was read from."""
+    p = Path(xlsx_path)
+    if p.parent.name == "plane0" and p.parent.parent.name == "suite2p":
+        return p.parent.parent.parent.parent
+    return p.parent.parent if p.parent.name == "RESULTS" else p.parent
+
+
+def pool_positions(recs: list) -> dict:
+    """Combine the quarters of ONE well into one row. The rules are compare_plate.pool_well's:
+
+      * activity uses every quarter: cells, active cells and events are summed, % active is
+        total active / total cells, the event rate is over all the well's active cells;
+      * synchrony, burst and assembly measures use only quarters with >= MIN_ACTIVE active
+        cells (a network statistic from 2-3 cells is noise). Cells of different quarters were
+        never filmed together, so synchrony is averaged over quarters, weighted by the cell
+        pairs (or active cells) each contributed; bursts are the average count per quarter.
+    """
+    active = [r["Active cells"] or 0 for r in recs]
+    good = [r for r, a in zip(recs, active) if a >= MIN_ACTIVE]
+
+    def total(disp, rs):
+        v = [r[disp] for r in rs if r[disp] is not None]
+        return sum(v) if v else None
+
+    def wmean(disp, weight, rs):
+        v = [(r[disp], weight(r)) for r in rs if r[disp] is not None]
+        w = sum(x for _, x in v if x)
+        return sum(a * b for a, b in v if b) / w if w else None
+
+    act = lambda r: r["Active cells"] or 0
+    pairs = lambda r: act(r) * (act(r) - 1) / 2
+    gated = lambda r: r["_gated_pairs"] if r["_gated_pairs"] is not None else pairs(r)
+    out = {"group": recs[0]["group"]}
+    out["Cells analyzed"] = total("Cells analyzed", recs)
+    out["Active cells"] = total("Active cells", recs)
+    out["% active cells"] = (100 * out["Active cells"] / out["Cells analyzed"]
+                             if out["Cells analyzed"] and out["Active cells"] is not None else None)
+    for disp in ("Duration (min)", "Frame rate (Hz)"):       # of one quarter's movie
+        out[disp] = wmean(disp, lambda r: 1, recs)
+    out["Event source"] = ", ".join(sorted({r["Event source"] for r in recs if r["Event source"]})) or None
+    out["Total events"] = total("Total events", recs)
+    out["Event rate (active, /min)"] = wmean("Event rate (active, /min)", act, recs)
+    for disp in ("STTC z vs chance (primary)", "STTC excess over chance", "STTC mean (raw)"):
+        out[disp] = wmean(disp, gated, good)
+    for disp in ("Pearson mean (secondary)", "FC edge density"):
+        out[disp] = wmean(disp, pairs, good)
+    for disp in ("Population coupling", "FC mean degree", "Cells in sig. bursts"):
+        out[disp] = wmean(disp, act, good)
+    out["Network bursts (sig.)"] = wmean("Network bursts (sig.)", lambda r: 1, good)
+    top = [r["Max coactive fraction"] for r in good if r["Max coactive fraction"] is not None]
+    out["Max coactive fraction"] = max(top) if top else None
+    out["Cells in assemblies"] = total("Cells in assemblies", good)
+    missing = {disp for _, _, disp, _ in SUMMARY_METRICS} - set(out)
+    if missing:
+        raise GroupError(f"No rule for pooling quarters of a well for: {', '.join(sorted(missing))}")
+    dets = sorted({r["detection"] for r in recs})
+    out["detection"] = " / ".join(dets)
+    out["pooled"] = f"{len(recs)} quarters pooled; {len(good)} used for synchrony and bursts"
+    return out
+
+
+def _merge_wells(rows: list) -> list:
+    """One row per well: pool rows that are positions of the same well in the same folder."""
+    wells, order = {}, []
+    for r in rows:
+        m = POS_RE.match(r["label"])
+        key = (r["_folder"], m.group(1)) if m else (id(r),)
+        if key not in wells:
+            order.append(key)
+        wells.setdefault(key, []).append(r)
+    out = []
+    several = len({k[0] for k in order if len(k) == 2}) > 1
+    for key in order:
+        recs = wells[key]
+        if len(key) == 1:
+            out.append(dict(recs[0], pooled=""))
+            continue
+        groups = sorted({r["group"] for r in recs})
+        if len(groups) > 1:
+            raise GroupError(
+                f"{', '.join(r['label'] for r in recs)} are quarters of the same well "
+                f"({key[1]}), but they are in different groups ({', '.join(groups)}). "
+                f"Give them all the same group.")
+        label = f"{Path(key[0]).name} {key[1]}" if several else key[1]
+        out.append(dict(pool_positions(recs), label=label))
+    return out
+
+
 def build_comparison(items: list, out_path) -> str:
     """Aggregate `items` (each {path, group, label}) into a comparison workbook."""
     if not items:
@@ -186,6 +297,7 @@ def build_comparison(items: list, out_path) -> str:
     # --- read every recording's Summary ---
     rows = []          # one dict per recording: label, group, + display->value
     event_sources = set()
+    sttc_kinds = set()
     detections = {}    # signature -> label
     for it in items:
         summ = read_summary(it["path"])
@@ -194,17 +306,31 @@ def build_comparison(items: list, out_path) -> str:
             detections.setdefault(det_sig, det_label)
         rec = {"label": it.get("label") or _recording_name(it["path"]),
                "group": str(it.get("group") or "ungrouped"),
-               "detection": det_label}
+               "detection": det_label, "_folder": str(_folder_of(it["path"])),
+               "_gated_pairs": _to_number(summ.get((GATED, "n_cell_pairs_gated")))}
+        old_sttc = not any(s == GATED for s, _ in summ)
+        if any("STTC" in s for s, _ in summ):
+            sttc_kinds.add(old_sttc)
         for section, metric, display, kind in SUMMARY_METRICS:
-            raw = summ.get((section, metric))
+            raw = (summ.get((OLD_STTC_SECTION, OLD_STTC[metric]))
+                   if old_sttc and section == GATED else summ.get((section, metric)))
             if kind in NUMERIC_KINDS:
                 rec[display] = _to_number(raw)
             else:
                 rec[display] = None if raw is None else str(raw)
+        # The workbook's own Key Numbers sheet calls these "not measurable" / "underpowered";
+        # the raw number behind them (often 0) must not be averaged as if it were a result.
+        if _is_false(summ.get(("Functional connectivity graph (FDR)", "edges_detectable_at_all"))):
+            rec["FC edge density"] = rec["FC mean degree"] = None
+        if _is_false(summ.get(("Cell assemblies (PCA+MP+ICA)", "power_ok_T_gg_N"))):
+            rec["Cells in assemblies"] = None
         src = rec.get("Event source")
         if src:
             event_sources.add(src)
         rows.append(rec)
+    n_recordings = len(rows)
+    rows = _merge_wells(rows)
+    pooled_any = any(r["pooled"] for r in rows)
 
     groups = []
     for r in rows:
@@ -222,11 +348,14 @@ def build_comparison(items: list, out_path) -> str:
     # ---- Sheet 1: Per recording (wide) ----
     ws = wb.active
     ws.title = "Per recording"
-    header = ["Recording", "Group"] + [d for _, _, d, _ in SUMMARY_METRICS] + ["Cell detection"]
+    header = (["Well" if pooled_any else "Recording", "Group"]
+              + [d for _, _, d, _ in SUMMARY_METRICS] + ["Cell detection"]
+              + (["Quarters"] if pooled_any else []))
     ws.append(header)
     for r in rows:
         ws.append([r["label"], r["group"]] +
-                  [r.get(d) for _, _, d, _ in SUMMARY_METRICS] + [r["detection"]])
+                  [r.get(d) for _, _, d, _ in SUMMARY_METRICS] + [r["detection"]]
+                  + ([r["pooled"]] if pooled_any else []))
 
     # ---- Sheet 2: By group (descriptive stats) ----
     wsg = wb.create_sheet("By group")
@@ -277,11 +406,30 @@ def build_comparison(items: list, out_path) -> str:
         [""],
         ["Reading the numbers"],
         ["Primary synchrony is 'STTC z vs chance' (not raw mean STTC) — report that."],
-        ["SD is the sample standard deviation; 'n' is the number of recordings."],
+        ["SD is the sample standard deviation; 'n' is the number of "
+         + ("wells." if pooled_any else "recordings.")],
         ["The Mann-Whitney p is two-sided, unpaired, and EXPLORATORY; it is only"],
         ["computed with >=3 recordings per group and does not correct for testing"],
         ["many metrics. Treat small-n comparisons as descriptive."],
+        ["Blank = not measurable for that recording (its own workbook says why)."],
     ]
+    if pooled_any:
+        notes += [
+            [""],
+            ["Quarters of a well"],
+            [f"{n_recordings} recordings became {len(rows)} wells: quarters of the same well (_s1, _s2 ...)"],
+            ["were pooled into one row, so one well counts once. Cells and events are summed;"],
+            [f"synchrony and bursts use only quarters with at least {MIN_ACTIVE} active cells, and"],
+            ["bursts are the average number per quarter."],
+        ]
+    if len(sttc_kinds) > 1:
+        notes += [
+            [""],
+            ["!! WARNING: these workbooks were made by different versions of the pipeline:"],
+            ["   Older ones measure synchrony over all cells, newer ones only over cells that"],
+            ["   fired at least 5 times, so the STTC rows are NOT comparable. Analyse the"],
+            ["   older recordings again first."],
+        ]
     if mixed_sources:
         notes += [
             [""],

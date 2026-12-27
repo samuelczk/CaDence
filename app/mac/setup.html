@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Set up CaDence</title>
+<style>
+:root { --bg:#f5f6f8; --panel:#fff; --ink:#1c2430; --soft:#5d6878; --faint:#8b95a5; --line:#dfe3ea; --accent:#2f6fde; --on:#fff;
+  --good:#14885e; --bad:#c0362c; --badsoft:#fdeae8; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15181d; --panel:#1e2229; --ink:#e8ecf2; --soft:#a6b0bf; --faint:#77818f; --line:#2e343e;
+  --accent:#5b93f5; --on:#0d1420; --good:#4ccf9c; --bad:#f08379; --badsoft:#3d1f1c; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14.5px/1.55 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--ink); background: var(--bg);
+  display: grid; place-items: center; -webkit-user-select: none; cursor: default; }
+.box { width: min(640px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 34px 38px 30px;
+  box-shadow: 0 10px 40px rgba(20,30,50,.10); }
+.logo { display: flex; align-items: center; gap: 12px; font-weight: 650; font-size: 17px; margin-bottom: 20px; }
+h1 { font-size: 24px; line-height: 1.25; margin: 0 0 8px; letter-spacing: -.01em; }
+p { margin: 0 0 12px; color: var(--soft); }
+ul { margin: 0 0 18px; padding: 0; list-style: none; }
+li { padding: 7px 0 7px 30px; position: relative; border-top: 1px solid var(--line); }
+li:first-child { border-top: 0; }
+li::before { content: ""; position: absolute; left: 4px; top: 13px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+li b { font-weight: 620; }
+.btn { font: inherit; font-weight: 620; font-size: 15.5px; border: 0; border-radius: 10px; padding: 11px 24px; cursor: pointer; background: var(--accent); color: var(--on); }
+.btn.plain { background: none; color: var(--accent); padding: 11px 12px; }
+.row { display: flex; gap: 10px; align-items: center; }
+.bar { height: 14px; border-radius: 99px; background: rgba(127,140,160,.22); overflow: hidden; margin: 18px 0 10px; }
+.bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--accent); transition: width .5s linear; }
+.now { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+.now span:last-child { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+ol { margin: 16px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; font-size: 13px; color: var(--faint); }
+ol li { border: 0; padding: 3px 0 3px 22px; }
+ol li::before { left: 2px; top: 9px; width: 8px; height: 8px; background: rgba(127,140,160,.35); }
+ol li.done { color: var(--soft); } ol li.done::before { background: var(--good); }
+ol li.on { color: var(--ink); font-weight: 600; } ol li.on::before { background: var(--accent); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+details { margin-top: 16px; } summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px; }
+pre { font: 11.5px/1.45 ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+  max-height: 170px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; -webkit-user-select: text; }
+.bad { background: var(--badsoft); border-radius: 10px; padding: 12px 14px; color: var(--ink); margin-bottom: 14px; -webkit-user-select: text; }
+.small { font-size: 12.5px; color: var(--faint); margin: 14px 0 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo">
+    <svg viewBox="0 0 32 32" width="34" height="34"><rect width="32" height="32" rx="8" fill="var(--accent)"/>
+      <g fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M9 11 L16 16 L23 10 M16 16 L12 23 M16 16 L23 21"/></g>
+      <g fill="#fff"><circle cx="9" cy="11" r="2.4"/><circle cx="23" cy="10" r="2.4"/><circle cx="16" cy="16" r="3"/><circle cx="12" cy="23" r="2.4"/><circle cx="23" cy="21" r="2.4"/></g></svg>
+    CaDence
+  </div>
+
+  <div id="welcome">
+    <h1>One-time setup</h1>
+    <p>Before its first use, CaDence downloads the tools it works with. You only do this once.</p>
+    <ul>
+      <li><b>About 6 GB to download</b>, usually 20 to 40 minutes. You need an internet connection and 15 GB of free space.</li>
+      <li><b>Everything goes into one folder</b>, called CaDence, in your home folder (plus the firing models in a folder called Cascade). Nothing else on your Mac is changed, and no password is asked.</li>
+      <li><b>It needs a Mac with an Apple chip</b> (M1 or newer).</li>
+    </ul>
+    <div class="row"><button class="btn" id="go">Set up now</button><button class="btn plain" id="later">Not now</button></div>
+    <p class="small">You can keep using your Mac meanwhile. If the setup is interrupted, it continues where it stopped the next time.</p>
+  </div>
+
+  <div id="working" hidden>
+    <h1 id="title">Setting up…</h1>
+    <p id="lead">Keep this window open and the Mac connected to the internet. This usually takes 20 to 40 minutes.</p>
+    <div id="problem" class="bad" hidden></div>
+    <div class="bar"><i id="fill"></i></div>
+    <div class="now"><span id="words">Getting ready</span><span id="pct">0%</span></div>
+    <ol id="steps">
+      <li>Checking this Mac</li><li>A private copy of Python</li><li>Building the tools</li><li>The firing models</li>
+      <li>The cell-finding model</li><li>Putting the program in place</li><li>Testing that everything works</li>
+    </ol>
+    <div class="row" id="again" hidden style="margin-top:18px"><button class="btn" id="retry">Try again</button><button class="btn plain" id="log">Show the full log</button></div>
+    <details><summary>Details</summary><pre id="out"></pre></details>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cnp;
+const tell = (cmd) => { if (native) native.postMessage({ cmd }); };
+function begin() {
+  $("welcome").hidden = true; $("working").hidden = false; $("problem").hidden = true; $("again").hidden = true;
+  $("title").textContent = "Setting up…"; $("out").textContent = "";
+  tell("startSetup");
+}
+$("go").onclick = begin; $("retry").onclick = begin;
+$("later").onclick = () => tell("quit"); $("log").onclick = () => tell("showLog");
+window.setupProgress = (fraction, step, words) => {
+  $("fill").style.width = Math.max(1, fraction * 100).toFixed(1) + "%";
+  $("pct").textContent = Math.round(fraction * 100) + "%";
+  $("words").textContent = words;
+  [...$("steps").children].forEach((li, i) => { li.className = i + 1 < step ? "done" : i + 1 === step ? "on" : ""; });
+};
+window.setupLog = (line) => { const o = $("out"); o.textContent += line + "\n"; o.scrollTop = o.scrollHeight; };
+window.setupFinished = () => { $("title").textContent = "Ready"; $("lead").textContent = "Everything is in place and the test passed. Opening CaDence…"; };
+window.setupFailed = (why) => {
+  $("title").textContent = "The setup stopped";
+  $("lead").textContent = "Nothing is broken: what was already downloaded is kept, and trying again continues from there.";
+  $("problem").textContent = why; $("problem").hidden = false; $("again").hidden = false;
+  document.querySelector("details").open = true;
+};
+tell("setupReady");
+</script>
+</body>
+</html>
