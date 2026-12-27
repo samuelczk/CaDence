@@ -14,6 +14,7 @@ on:
       - "tools/**"
       - "settings/**"
       - "pipeline/**"
+      - "app/**"
       - ".github/workflows/install-test.yml"
 
 jobs:
@@ -42,6 +43,106 @@ jobs:
         with:
           name: windows-install-log
           path: C:\iNeuron-NetSync\install_log.txt
+
+  # The Windows app (app/windows), the way a person meets it: the .exe on a PC with nothing
+  # installed. This job is the only place it runs on a real Windows; it is written and
+  # compiled on a Mac, where its windows cannot open. Pictures of the screen are uploaded.
+  windows-app:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app with the compiler that is part of Windows
+        shell: cmd
+        run: app\windows\build_windows.bat < NUL
+      - name: Quick checks that need no window (unpack its code, read an installer log)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\iNeuron-NetSync.exe -ArgumentList '--extract', "$env:RUNNER_TEMP\unpacked" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "unpacking ended with code $($p.ExitCode)" }
+          foreach ($f in 'app\server.py', 'install\install_windows.ps1', 'tools\analyze_folder.py', 'app\VERSION') {
+            if (-not (Test-Path "$env:RUNNER_TEMP\unpacked\$f")) { throw "$f is missing from the code inside the app" }
+          }
+          Get-Content "$env:RUNNER_TEMP\unpacked\app\VERSION"
+          "Installing into: C:\x`r`n==> 1/7  a`r`n==> 7/7  b`r`nINSTALLATION COMPLETE - self-test PASSED." | Set-Content "$env:RUNNER_TEMP\ok.log"
+          $p = Start-Process -FilePath dist\iNeuron-NetSync.exe -ArgumentList '--parse-log', "$env:RUNNER_TEMP\ok.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the progress reader ended with code $($p.ExitCode)" }
+      - name: The first-open setup from nothing, with nobody clicking (the long step)
+        shell: pwsh
+        timeout-minutes: 120
+        run: |
+          function Shot($name) {
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\shots" | Out-Null
+              $bmp.Save("$env:RUNNER_TEMP\shots\$name.png")
+            } catch { Write-Output "no picture ($name): $($_.Exception.Message)" }
+          }
+          $p = Start-Process -FilePath dist\iNeuron-NetSync.exe -ArgumentList '--setup-auto' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(60000))  { Shot 'setup_1min' }
+          if (-not $p.WaitForExit(540000)) { Shot 'setup_10min' }
+          $p.WaitForExit()
+          Shot 'setup_end'
+          if (Test-Path C:\iNeuron-NetSync\install_log.txt) { Get-Content C:\iNeuron-NetSync\install_log.txt -Tail 60 }
+          if ($p.ExitCode -ne 0) { throw "the app's setup ended with code $($p.ExitCode)" }
+          if (-not (Test-Path C:\iNeuron-NetSync\.app_ready)) { throw "the app's setup did not finish" }
+          if (-not (Test-Path C:\iNeuron-NetSync\iNeuron-NetSync.exe)) { throw "the app was not copied into the install" }
+          $ws = New-Object -ComObject WScript.Shell
+          $target = $ws.CreateShortcut("$env:USERPROFILE\Desktop\iNeuron-NetSync.lnk").TargetPath
+          if ($target -ne 'C:\iNeuron-NetSync\iNeuron-NetSync.exe') { throw "the Desktop shortcut opens '$target'" }
+      - name: The app starts its server, talks to it and stops it
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $p = Start-Process -FilePath C:\iNeuron-NetSync\iNeuron-NetSync.exe -ArgumentList '--check' -Wait -PassThru
+          Get-Content C:\iNeuron-NetSync\app_check.txt
+          if ($p.ExitCode -ne 0) { throw "the app's own check failed" }
+      - name: Open the app as a person would, take pictures, close its window
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          function Shot($name) {
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\shots" | Out-Null
+              $bmp.Save("$env:RUNNER_TEMP\shots\$name.png")
+            } catch { Write-Output "no picture ($name): $($_.Exception.Message)" }
+          }
+          Start-Process -FilePath C:\iNeuron-NetSync\iNeuron-NetSync.exe
+          Start-Sleep -Seconds 20; Shot 'app_20s'
+          Start-Sleep -Seconds 25; Shot 'app_45s'
+          Get-Process msedge, chrome, python, iNeuron-NetSync -ErrorAction SilentlyContinue |
+            Select-Object Id, ProcessName, MainWindowHandle, MainWindowTitle | Format-Table -AutoSize
+          Get-Content C:\iNeuron-NetSync\app_log.txt -ErrorAction SilentlyContinue
+          if (-not (Get-Process iNeuron-NetSync -ErrorAction SilentlyContinue)) { throw "the app is not running 45 seconds after it was opened" }
+          if (-not (Get-Process msedge, chrome -ErrorAction SilentlyContinue)) { throw "no browser window was opened for the app" }
+          # Closing the window must end the app, and its server, by themselves.
+          Get-Process msedge, chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 45
+          Shot 'app_closed'
+          if (Get-Process iNeuron-NetSync -ErrorAction SilentlyContinue) { throw "the app kept running after its window was closed" }
+          $left = Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like '*app\server.py*' }
+          if ($left) { throw "the app's server kept running after the app ended" }
+      - name: Upload the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}\shots\*.png
+            C:\iNeuron-NetSync\install_log.txt
+            C:\iNeuron-NetSync\app_check.txt
+            C:\iNeuron-NetSync\app_log.txt
 
   macos:
     runs-on: macos-latest

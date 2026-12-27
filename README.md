@@ -29,11 +29,12 @@ programming or GitHub knowledge needed. In short:
 
 1. **Download** this pipeline as a ZIP file:
    [iNeuron-NetSync-main.zip](https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip)
-2. **Install:** on Windows, double-click `INSTALL_WINDOWS.bat`; on a Mac, run
-   `INSTALL_MAC.sh` (the guide shows how). No administrator password is needed. The
-   installer checks itself at the end.
+2. **Install:** on Windows, double-click `INSTALL_WINDOWS.bat`; on a Mac, paste one line
+   into Terminal (the guide has it; no download needed). No administrator password is
+   needed. The installer checks itself at the end.
 3. **Analyse:** double-click **iNeuron-NetSync** on your Desktop, pick your folder of
-   movies and the indicator, and press Start.
+   movies and the sensor, and press Start. Six example movies are built in to practise on.
+4. **Compare:** say which wells belong to which group, and get a graph per measure.
 
 ## More information
 

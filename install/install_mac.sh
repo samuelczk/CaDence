@@ -185,7 +185,9 @@ echo "Keep this window open while you use it. Close it when you are done."
 exec "$(env_py gui)" -m streamlit run "$CODE/gui/app.py" --server.address localhost --server.headless false --client.toolbarMode minimal
 EOF
 chmod +x "$LAUNCHER"
-if [ -d "$HOME/Desktop" ]; then
+if [ "${CNP_APP:-}" = "1" ]; then                # run by the Mac app, which is its own launcher
+  ok "program in place"
+elif [ -d "$HOME/Desktop" ]; then
   cp "$LAUNCHER" "$HOME/Desktop/iNeuron-NetSync.command"
   ok "launcher placed on the Desktop: \"iNeuron-NetSync\""
 else
@@ -199,8 +201,10 @@ if [ "${CNP_SKIP_SELFTEST:-}" = "1" ]; then      # used only by the automatic Gi
 fi
 if CNP_CONDA_BASE="$CONDA_HOME" PYTHONUTF8=1 "$(env_py analysis)" "$CODE/install/self_test.py"; then
   printf '\n%s\n' "${cg}${c1}INSTALLATION COMPLETE - self-test PASSED.${c0}"
-  echo "To start: double-click \"iNeuron-NetSync\" on your Desktop."
-  echo "The guide (HOW_TO_INSTALL.md) explains what to do next."
+  if [ "${CNP_APP:-}" != "1" ]; then
+    echo "To start: double-click \"iNeuron-NetSync\" on your Desktop."
+    echo "The guide (HOW_TO_INSTALL.md) explains what to do next."
+  fi
 else
   die "The self-test FAILED (details above). Send the file $LOG to the pipeline's maintainers."
 fi

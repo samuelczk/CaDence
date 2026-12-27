@@ -80,27 +80,28 @@ everything it needs.
 
 ## Mac
 
-### Step M1 — Download the pipeline
+### Step M1 — Open Terminal
 
-1. Click this link: **<https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip>**
-2. Open your **Downloads** folder. Safari usually unzips it by itself. If you see only a
-   `.zip` file, double-click it.
+**Terminal** is the Mac's text-command window. You only paste one line into it.
+Press **⌘ Command + Space**, type `Terminal`, press **Return**.
 
-> ✅ **You should see** a folder named `iNeuron-NetSync-main` containing
-> `INSTALL_MAC.sh`, `HOW_TO_INSTALL.md` and `README.md`.
+### Step M2 — Paste one line
 
-### Step M2 — Run the installer
+1. Copy this whole line:
 
-The Mac installer is started from **Terminal**, the Mac's text-command window. You only
-type one word.
+   ```
+   curl -fsSL https://raw.githubusercontent.com/samuelczk/iNeuron-NetSync/main/install/get_mac.sh | bash
+   ```
 
-1. Open **Terminal**: press **⌘ Command + Space**, type `Terminal`, press **Return**.
-2. In the Terminal window, type `bash` followed by **one space**. Do not press Return yet.
-3. **Drag** the file `INSTALL_MAC.sh` from the Finder window **into the Terminal window**.
-   Its location is filled in for you, so the line now looks like
-   `bash /Users/you/Downloads/iNeuron-NetSync-main/INSTALL_MAC.sh`.
-4. Press **Return**.
-5. **Leave the window open** while it works through 7 steps.
+2. Click in the Terminal window, press **⌘ Command + V**, then **Return**. It downloads
+   the installer (under 1 MB) and starts it.
+3. **Leave the window open** while it works through 7 steps.
+
+*Prefer not to paste a line?* Download the
+[ZIP](https://github.com/samuelczk/iNeuron-NetSync/archive/refs/heads/main.zip) and
+double-click it if it does not unpack by itself. In Terminal, type `bash` and **one space**,
+**drag** the file `INSTALL_MAC.sh` from the unpacked folder into the window, and press
+**Return**. It does exactly the same.
 
 > ✅ **You should see**, at the end, in green:
 > `INSTALLATION COMPLETE - self-test PASSED.`
@@ -128,34 +129,38 @@ are not touched.
 - *Mac, first time only:* macOS may ask whether Terminal may access a folder (Desktop,
   Documents, an external drive). Click **Allow**.
 
-> ✅ **You should see** the page with four choices at the top. **From microscope files**
-> is selected.
+> ✅ **You should see** the page with two big buttons: **Analyze my movies** (already
+> chosen) and **Compare my groups**.
+
+**New here?** Click **Use the example movies**. The program makes six tiny pretend movies
+with a known answer: the cells of wells B02–B04 flash together, those of C02–C04 each on
+their own. Go through Step 2 with them, then compare row B with row C. On a Mac it takes
+about 3 minutes.
 
 ### Step 2 — Analyse a folder of recordings
 
 1. **Pick the folder.** Click **Browse…** and choose the folder that *directly* contains
    your `.tif` movies (for example one plate). The page confirms how many `.tif` files it
    found.
-2. **Choose the indicator** that was imaged (jGCaMP8s, jGCaMP8f or Fluo-4).
+2. **Choose the calcium sensor** you used (jGCaMP8s, jGCaMP8f or Fluo-4).
    *Getting this right matters:* each indicator uses its own calibrated model.
-3. **Choose the detection profile**: the settings that decide which cells are found.
+3. **Choose the objective** you filmed with. This picks a *detection profile*: the settings
+   that decide which cells are found.
    The built-in ones, *Lippmann iNeurons, 10X* and *Lippmann iNeurons, 20X*, suit
    iPSC-derived neurons imaged at 10X (ImageXpress, 1.37 µm per pixel) or with a 20X
    water objective (0.685 µm per pixel). Never pool or compare 10X with 20X results:
    20X resolves more cells.
    **For other cells or another microscope set-up, make your own profile first** (see
    [Your cells: a detection profile](#your-cells-a-detection-profile) below).
-4. **Click "Check the folder first".** It reads every file and lists one row per
-   recording, with the **frame rate taken from the file's own timestamps**. Nothing is
-   changed yet.
-   - Rows ending in `run` will be analysed. Rows ending in `SKIP (done)` were already
-     analysed earlier.
-   - **"NO RATE"** means your files carry no timestamps (common for TIFs not saved by
-     MetaMorph). Open **Options**, type the frame rate you acquired at (in Hz), and click
-     Check again.
-   - **"REDO (detection settings changed)"** means that recording was analysed before
+4. **Click "Check my movies".** It reads every file and lists one row per recording,
+   with the **frame rate taken from the file's own timestamps**. Nothing is changed yet.
+   - **"will be analyzed"** and **"already done, will be skipped"** mean what they say.
+   - **"These files do not say how fast they were filmed"**: your files carry no
+     timestamps (common for TIFs not saved by MetaMorph). Open **Options**, type the frames
+     per second you filmed at, and check again.
+   - **"will be analyzed again (new cell settings)"**: that recording was analysed before
      with another profile; it will be detected again and its old results replaced.
-5. **Click "Start the analysis".** Progress appears on the page and updates by itself.
+5. **Click "Start the analysis".** A progress bar appears and moves by itself.
 
 **How long it takes** for 3-minute movies (1800 frames, 1024 × 1024 pixels). Most of the
 time goes to motion correction and cell detection:
@@ -178,8 +183,8 @@ program stops it from going to sleep by itself, but **a laptop still sleeps when
 is closed**, so leave the lid open and the charger plugged in.
 
 > ✅ **You should see**, when it is done:
-> `The last analysis of this folder has finished.` with one `ok` row per recording, and a
-> **Results** section showing each recording's **Key Numbers**.
+> `Finished. All … recordings were analyzed.` and a **Your results** section showing each
+> recording's **Key Numbers**.
 
 ### Step 3 — Find your results
 
@@ -202,7 +207,7 @@ Cell detection depends on how large your cells look in the image, which depends 
 cell type **and** on the objective and camera. Before analysing a new cell line or
 microscope set-up, make a profile once, on a few **control** recordings:
 
-1. Pick the folder, then open **✏️ Make a profile for your cells** (step 3 on the page).
+1. Pick the folder, then open **✏️ My cells or microscope are different** (step 3 on the page).
 2. Set the **cell size**: the typical diameter of one cell body. Micrometres are easiest:
    the program converts them to pixels using the pixel size each MetaMorph file stores.
    (Measure a few cells in Fiji if you are unsure.) Use pixels if your files don't
@@ -235,25 +240,42 @@ size stored in a file always takes priority over the profile's.
 **Then keep it fixed.** Use the same profile for every recording of an experiment, and
 choose it *before* looking at group differences, so the settings cannot be tuned to
 produce a result. Each recording's settings are saved next to its results
-(`RESULTS/<well>_detection_settings.json`), and the **Compare recordings** page warns you if
+(`RESULTS/<well>_detection_settings.json`), and the **Compare my groups** page warns you if
 the recordings you compare were detected with different settings.
 
 Your profiles are stored in the install folder (`C:\iNeuron-NetSync\profiles` or
 `~/iNeuron-NetSync/profiles`), so updating the program keeps them. To share one with
 another lab, send them that `.json` file to put in the same folder.
 
-### Comparing groups (optional)
+### Comparing groups
 
-The **Compare recordings** choice at the top of the page pools finished workbooks into
-one comparison workbook. You type a group label (e.g. `WT`, `KCNT1`) beside each
-recording, and it reports per-group means and a two-group contrast.
+1. Click **Compare my groups** at the top of the page (or **Next: compare my groups** under
+   your results) and pick the folder you analysed.
+2. Say how the plate was planted: **each column is one group**, **each row is one group**,
+   or some other way. Type a name in each box, e.g. `WT` or `KCNT1`. Leave a box empty to
+   leave it out. The program draws the plate in colour: check that it is right.
+3. Click **Compare my groups**. You get a graph per measure (each dot is one well) and an
+   Excel file, `RESULTS/<folder>_plate_comparison.xlsx`, with every number, a t-test
+   (Welch) and notes on how to read it.
+
+**One well counts once.** If you filmed several places in a well (`_s1`, `_s2`, …), they are
+combined into one value for that well. Counting them separately would make a difference look
+more certain than it is. Synchrony and burst numbers use only places with at least 5 active
+cells.
+
+**One plate is one experiment.** Wells of a plate share the same cells and the same day, so
+repeat a result on other plates before relying on it.
+
+If your files are not named after plate wells (like `B02`), you name the group of each
+recording instead, and each recording counts as one sample.
 
 ---
 
 ## Updating to a newer version
 
-Download the ZIP again (Step W1 / M1) and run the installer again (Step W2 / M2). It
-takes a few minutes: it only replaces the program code and keeps everything else.
+Install it again, the same way. **Windows:** download the ZIP again (Step W1) and run the
+installer (Step W2). **Mac:** paste the line again (Step M2). It takes a few minutes: it only
+replaces the program code and keeps everything else.
 **Your recordings and results are never touched.**
 
 **If you analysed recordings before October 2026:** that version counted cells with
@@ -297,18 +319,18 @@ send that file along with any question.
 | **`STOPPED: … contains a space or an accented letter`** | Your Windows user name has a space, and `C:\iNeuron-NetSync` could not be created. Ask IT to allow creating that folder. |
 | **`The self-test FAILED`** | The lines marked `FAIL` above it say which part. Send us `install_log.txt`. |
 | The browser page **does not open** | Wait 30 seconds, then type `localhost:8501` in your browser's address bar. |
-| **Check the folder** says **"NO RATE"** | Your TIFs carry no timestamps. Type the acquisition frame rate under **Options**. |
+| **Check my movies** says the files **"do not say how fast they were filmed"** | Your TIFs carry no timestamps. Type the frames per second under **Options**. |
 | **Check** says files **"could not be verified as one continuous recording"** | Parts of a split recording (`-file002`) do not join up in time: a part is missing or belongs to another recording. Check the files in that folder. |
-| **"No `.tif` files directly inside this folder"** | Pick the folder that holds the movies themselves, not a folder above it. |
+| **"There are no `.tif` files directly inside this folder"** | Pick the folder that holds the movies themselves, not a folder above it. |
 | A recording shows **0 cells** / **FAILED: no ROIs were found** | Suite2p found no cells. This is typical of fields at the well edge or with no neurons in view. Check the movie in Fiji. |
-| A recording shows **FAILED: cells not chosen (stage 1b)** with *"does not record its pixel size"* | Your TIFs do not store their pixel size, so cell sizes cannot be measured in micrometres. Open **✏️ Make a profile for your cells**, enter the **pixel size** (µm per pixel) of your objective and camera, save the profile, and start again. |
-| A **red WARNING about detection settings** | The Suite2p output was not made with this pipeline's cell-detection settings, so the numbers are not comparable with other runs. It cannot happen in **From microscope files** mode. |
+| A recording shows **FAILED: cells not chosen (stage 1b)** with *"does not record its pixel size"* | Your TIFs do not store their pixel size, so cell sizes cannot be measured in micrometres. Open **✏️ My cells or microscope are different**, enter the **pixel size** (µm per pixel) of your objective and camera, save the profile, and start again. |
+| A **red WARNING about detection settings** | The Suite2p output was not made with this pipeline's cell-detection settings, so the numbers are not comparable with other runs. It cannot happen on the **Analyze my movies** page. |
 
 ---
 
 ## For advanced users
 
-- **Command line / overnight runs.** The page's "From microscope files" mode runs
+- **Command line / overnight runs.** The page's **Analyze my movies** runs
   `tools/analyze_folder.py` with the install's own Python. You can run it directly:
   - Windows: `C:\iNeuron-NetSync\conda\envs\analysis\python.exe C:\iNeuron-NetSync\code\tools\analyze_folder.py "D:\plate" --indicator jgcamp8s --delete-bin`
   - Mac: `~/iNeuron-NetSync/conda/envs/analysis/bin/python ~/iNeuron-NetSync/code/tools/analyze_folder.py ~/data/plate --indicator jgcamp8s --delete-bin`
@@ -320,7 +342,8 @@ send that file along with any question.
   recording's `data.bin`, so untick *Delete Suite2p's large temporary file* under
   **Options** before the analysis.
 - **Starting from your own Suite2p output** (already-segmented recordings): use the
-  *One Suite2p recording* or *Batch of Suite2p recordings* modes. Your detection
+  *One Suite2p recording* or *Batch of Suite2p recordings* modes (switch on **Show advanced
+  tools** at the bottom of the page). Your detection
   settings must match ours ([docs/SUITE2P_SETTINGS.md](docs/SUITE2P_SETTINGS.md)), or
   the numbers are not comparable. These modes use the cells as your Suite2p output marks
   them (`iscell.npy`); to choose them by size as the main mode does, first run

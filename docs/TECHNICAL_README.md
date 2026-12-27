@@ -84,7 +84,7 @@ and the `.xlsx`. It also has a **batch** mode (queue many recordings) and a
 ## Ways to run it
 
 ### A. One-click install + GUI (recommended; all three stages)
-See [HOW_TO_INSTALL.md](../HOW_TO_INSTALL.md). The GUI's *From microscope files* mode runs
+See [HOW_TO_INSTALL.md](../HOW_TO_INSTALL.md). The GUI's *Analyze my movies* page runs
 [`tools/analyze_folder.py`](../tools/analyze_folder.py) — stage 1 → 2 → 3 over a folder of
 TIFs, each stage in its own pinned environment.
 
@@ -172,7 +172,7 @@ are mixed (CASCADE spikes vs dF/F0 aren't comparable). You assign the groups.
 python -m pipeline.run_group --scan /path/to/session --out group_comparison.xlsx
 # or explicit: python -m pipeline.run_group A.xlsx:WT B.xlsx:WT C.xlsx:KCNT1
 ```
-Also available as the **Compare recordings** tab in the [GUI](../gui/README.md).
+Also available as **Compare hand-picked workbooks** (advanced tools) in the [GUI](../gui/README.md).
 
 ### Plate comparison (one plate, grouped by plate map)
 

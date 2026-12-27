@@ -1,9 +1,9 @@
 # The GUI
 
 A small point-and-click front-end that runs in your web browser, entirely on your own
-computer. It has four modes:
+computer. It opens with two choices:
 
-- **From microscope files** — all three stages, starting from a folder of `.tif`
+- **Analyze my movies** — all three stages, starting from a folder of `.tif`
   movies: Suite2p → cell rule → CASCADE → metrics. Cells are outlined with a chosen
   **detection profile** (built-in, or the lab's own, made and previewed on one recording
   in the same page; see "Your cells: a detection profile" in
@@ -14,9 +14,18 @@ computer. It has four modes:
   in `<folder>/RESULTS/`. This mode needs the one-click install
   ([HOW_TO_INSTALL.md](../HOW_TO_INSTALL.md)) and must be opened from its
   **iNeuron-NetSync** Desktop launcher.
+  **Use the example movies** makes six small synthetic movies to practise on
+  (`tools/make_example_movies.py`).
+- **Compare my groups** — for an analysed folder: name the group of each plate column, row
+  or well, and it runs `tools/compare_plate.py`, which draws a graph per measure. Several
+  recordings of one well (`_s1`, `_s2` …) are combined, so each well counts once. Files not
+  named after wells are grouped one by one with `pipeline/run_group.py`.
+
+**Show advanced tools**, at the bottom of the page, adds:
+
 - **One Suite2p recording** / **Batch of Suite2p recordings** — stages 2–3 only, for
   folders that already contain Suite2p output (described below).
-- **Compare recordings** — pools finished workbooks into a group comparison.
+- **Compare hand-picked workbooks** — pools finished workbooks from any folders.
 
 For the two Suite2p modes, run stage 1 (Suite2p segmentation) yourself first, exactly
 as the [technical README](../docs/TECHNICAL_README.md) and
@@ -44,7 +53,7 @@ shared lab machine.
 
 ## The modes in more detail
 
-At the top, switch between the modes.
+Switch on **Show advanced tools** at the bottom of the page to reach these.
 
 - **One Suite2p recording** — the one-at-a-time flow described above. The frame-rate
   field has a **📷 Read from raw file** button that reads the *true* rate from the
@@ -63,13 +72,14 @@ At the top, switch between the modes.
   processes them one after another, showing a live log per recording and a
   summary (`N/N succeeded`) with a download button for each `*_metrics.xlsx`.
   Recordings run sequentially, so a shared lab machine isn't overloaded.
-- **Compare recordings** — pool several finished `*_metrics.xlsx` into one
+- **Compare hand-picked workbooks** — pool several finished `*_metrics.xlsx` into one
   **group-comparison** workbook (e.g. WT vs KCNT1). Scan a folder for workbooks
   (or add them one at a time), give each a **group label** (you assign these —
   genotype isn't read from the files), and **Build comparison**. The output has a
   per-recording table, per-group means ± SD, and — for a two-group design — a
   contrast with an exploratory Mann-Whitney p (computed only at n ≥ 3 per group).
   It warns if you mix event sources (CASCADE vs dF/F0), which aren't comparable.
+  Several recordings of one well (`_s1`, `_s2` …) in a folder are combined into one row.
   Also available on the command line: `python -m pipeline.run_group --scan PARENT`.
 
 ## First-time setup

@@ -34,3 +34,6 @@ config.json
 
 # ── GUI: remembered execution settings (per-machine) ───────────────────
 gui/settings.local.json
+
+# ── The Mac app, as built by app/mac/build_mac.sh ───────────────────────
+dist/

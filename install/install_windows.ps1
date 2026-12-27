@@ -16,6 +16,10 @@
 #   5. Puts an "iNeuron-NetSync" shortcut on the Desktop.
 #   6. Runs a self-test on synthetic data and says PASSED or FAILED.
 #
+# The Windows app (app\windows\Launcher.cs) runs this file too, behind a progress bar it
+# draws from the "==> N/7", "building <name>", "STOPPED:" and "INSTALLATION COMPLETE"
+# lines below: keep that wording. It sets CNP_BASE, CNP_APP=1 and CNP_APP_EXE.
+#
 # Safe to run again: finished steps are skipped. Run it again after downloading a
 # newer version of the pipeline to update the code (environments are kept).
 #
@@ -106,9 +110,22 @@ Note 'Antivirus software scans every file the installer writes. On some lab PCs 
 # ---------------------------------------------------------------- 2. miniforge
 Step '2/7  Private Python (Miniforge)'
 $Conda = Join-Path $CondaHome 'Scripts\conda.exe'
+$CondaWorks = $false
 if (Test-Path $Conda) {
+    try { & $Conda --version 2>&1 | Out-Null; $CondaWorks = ($LASTEXITCODE -eq 0) } catch { $CondaWorks = $false }
+}
+if ($CondaWorks) {
     Ok 'already installed'
 } else {
+    if (Test-Path $CondaHome) {
+        # An install that was interrupted (window closed, PC switched off) leaves a half-made
+        # folder that the Miniforge installer refuses to write into. No environment can be in
+        # it yet, so it is removed and made again; if one IS there, stop and say so instead.
+        $built = Get-ChildItem -Path (Join-Path $CondaHome 'envs') -Filter '.cnp_ok' -Recurse -Force -ErrorAction SilentlyContinue
+        if ($built) { Die "The private Python in $CondaHome does not start, but it holds finished environments. Send the log to the pipeline's maintainers." }
+        Note 'an unfinished install was found; starting that part again'
+        Remove-Item -Recurse -Force $CondaHome -ErrorAction SilentlyContinue
+    }
     $exe = Join-Path $Base 'Miniforge3-Windows-x86_64.exe'
     Write-Host '  downloading Miniforge (about 90 MB)...'
     try {
@@ -231,17 +248,35 @@ echo Keep this window open while you use it. Close it when you are done.
 pause
 "@ | Set-Content -Path $launcher -Encoding ASCII
 
+# Run by the app (iNeuron-NetSync.exe, which sets CNP_APP=1): the Desktop shortcut opens
+# the app itself, from a copy kept in the install folder, so the download can be deleted.
+# The .bat above stays as the way to open the older page in a web browser.
+$target = $launcher
+if ($env:CNP_APP -eq '1' -and $env:CNP_APP_EXE -and (Test-Path -LiteralPath $env:CNP_APP_EXE)) {
+    $appExe = Join-Path $Base 'iNeuron-NetSync.exe'
+    $target = $env:CNP_APP_EXE
+    try {
+        if ((Resolve-Path -LiteralPath $env:CNP_APP_EXE).Path -ne $appExe) {
+            Copy-Item -LiteralPath $env:CNP_APP_EXE -Destination $appExe -Force -ErrorAction Stop
+            # the copy would keep the "downloaded from the internet" mark and warn again
+            Unblock-File -LiteralPath $appExe -ErrorAction SilentlyContinue
+        }
+        $target = $appExe
+    } catch {
+        Note "Could not copy the app into $Base; the shortcut points at $target instead."
+    }
+}
 try {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut((Join-Path $desktop 'iNeuron-NetSync.lnk'))
-    $lnk.TargetPath = $launcher
+    $lnk.TargetPath = $target
     $lnk.WorkingDirectory = $Base
     $lnk.Description = 'iNeuron-NetSync'
     $lnk.Save()
     Ok 'shortcut placed on the Desktop: "iNeuron-NetSync"'
 } catch {
-    Note "Could not make a Desktop shortcut. Start the program by double-clicking $launcher"
+    Note "Could not make a Desktop shortcut. Start the program by double-clicking $target"
 }
 
 # ---------------------------------------------------------------- 6. self-test
@@ -254,6 +289,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host ''
 Write-Host 'INSTALLATION COMPLETE - self-test PASSED.' -ForegroundColor Green
-Write-Host 'To start: double-click "iNeuron-NetSync" on your Desktop.'
+if ($env:CNP_APP -ne '1') { Write-Host 'To start: double-click "iNeuron-NetSync" on your Desktop.' }
 try { Stop-Transcript | Out-Null } catch {}
 exit 0
