@@ -25,7 +25,16 @@ jGCaMP8s / jGCaMP8f. It works on any comparable widefield recording.
 
 ## ▶ Get started
 
+### The app (new)
+
+**[Download CaDence for Mac or Windows](https://github.com/samuelczk/CaDence/releases/latest)**: one window, no Terminal and no web
+browser. Open it, and the first time it sets itself up (it downloads about 6 GB of tools;
+20 minutes to a few hours). This is a first test version and it is not signed yet, so
+macOS and Windows show a warning the first time; the download page says what to click.
+
 ### **[HOW_TO_INSTALL.md](HOW_TO_INSTALL.md)** — the step-by-step guide
+
+The installer route, in use the longest. It gives the same program in your web browser.
 
 It walks you from nothing installed to your first results, on **Windows or Mac**, with no
 programming or GitHub knowledge needed. In short:
