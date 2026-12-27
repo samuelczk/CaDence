@@ -12,7 +12,7 @@ CaDence for Windows
    You can keep using the PC; keep it switched on and plugged in.
    No administrator password is needed.
 
-4. When the setup is done the program opens, and an "CaDence"
+4. When the setup is done the program opens, and a "CaDence"
    shortcut is on your Desktop. Use that from now on; you can delete this
    download.
 

@@ -47,7 +47,12 @@ done
 iconutil -c icns -o "$APP/Contents/Resources/icon.icns" "$WORK/icon.iconset"
 
 # 3. the window program
-swiftc -O -o "$APP/Contents/MacOS/CaDence" "$HERE/main.swift"
+# -target: without it the program only opens on the macOS version of the Mac that built it
+# (found before the first release, 2026-12-27: built on macOS 26, it refused anything older).
+# Keep the number equal to LSMinimumSystemVersion below.
+swiftc -O -target arm64-apple-macos12.0 -o "$APP/Contents/MacOS/CaDence" "$HERE/main.swift"
+MINOS="$(otool -l "$APP/Contents/MacOS/CaDence" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')"
+[ "$MINOS" = "12.0" ] || { echo "STOPPED: the app was built for macOS $MINOS, not 12.0" >&2; exit 1; }
 
 # 4. Info.plist
 EXTRA=""
