@@ -1,4 +1,4 @@
-/* iNeuron-NetSync: the app's screens. Plain JavaScript, nothing loaded from the internet.
+/* CaDence: the app's screens. Plain JavaScript, nothing loaded from the internet.
    Everything it shows comes from app/server.py (which only passes requests to app/engine.py). */
 "use strict";
 
@@ -28,8 +28,8 @@ async function call(name, body) {
   try {
     r = await fetch("/call/" + name, { method: "POST", headers: { "Content-Type": "application/json", "X-CNP": "1" },
       body: JSON.stringify(body || {}) });
-  } catch (e) { throw new Problem("The program is not answering. Close iNeuron-NetSync and open it again."); }
-  if (!r.ok) throw new Problem("The program is not answering (" + r.status + "). Close iNeuron-NetSync and open it again.");
+  } catch (e) { throw new Problem("The program is not answering. Close CaDence and open it again."); }
+  if (!r.ok) throw new Problem("The program is not answering (" + r.status + "). Close CaDence and open it again.");
   const j = await r.json();
   if (!j.ok) throw new Problem(j.problem);
   return j.result;
@@ -68,7 +68,7 @@ window.cnpPicked = (path) => { if (pickWaiting) { pickWaiting(path || null); pic
 // Where the Mac window is not there to bounce its icon (Windows, a browser): the window's
 // title says so until the person looks, and a short soft tone plays.
 function runEndedNotice() {
-  const plain = "iNeuron-NetSync";
+  const plain = "CaDence";
   if (!document.hasFocus()) {
     document.title = "\u2713 Finished \u2013 " + plain;
     window.addEventListener("focus", () => { document.title = plain; }, { once: true });
@@ -1372,7 +1372,7 @@ function helpPage() {
     qa("Where is the program on this computer?", h("span", { class: "selectable" }, H.install || ""), ". Deleting that folder removes it completely."),
     h("div", { class: "row", style: { marginTop: "8px" } },
       h("button", { class: "btn", onclick: () => call("classic").then(() => toast("The older page is opening in your web browser.")).catch(oops) }, "Open the older page (rarely used tools)"),
-      h("span", { class: "faint" }, "iNeuron-NetSync " + (H.version || "")))];
+      h("span", { class: "faint" }, "CaDence " + (H.version || "")))];
 }
 
 // ── start ───────────────────────────────────────────────────────────────────

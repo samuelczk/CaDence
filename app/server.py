@@ -90,7 +90,7 @@ def same(a: str, b: str) -> bool:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "iNeuron-NetSync"
+    server_version = "CaDence"
     sys_version = ""
 
     def log_message(self, *args):          # the app keeps its own log; no line per request
@@ -212,7 +212,7 @@ def main() -> int:
         sys.exit(str(exc))
     global _httpd
     httpd = _httpd = Server(("127.0.0.1", args.port), Handler)
-    print(f"iNeuron-NetSync is ready at http://127.0.0.1:{args.port}/", flush=True)
+    print(f"CaDence is ready at http://127.0.0.1:{args.port}/", flush=True)
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     try:
         httpd.serve_forever()

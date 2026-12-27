@@ -1,10 +1,10 @@
-// iNeuron-NetSync for Mac: the program in its own window. No Terminal, no browser.
+// CaDence for Mac: the program in its own window. No Terminal, no browser.
 //
 // What it does, in order:
 //   1. First open: shows a welcome page (setup.html) and, when the person agrees, runs the
 //      bundled installer (code/install/install_mac.sh) with a progress bar. That downloads
-//      the program's tools into ~/iNeuron-NetSync, exactly as the one-line install does.
-//   2. Every open: copies its bundled code over ~/iNeuron-NetSync/code if the app is newer,
+//      the program's tools into ~/CaDence, exactly as the one-line install does.
+//   2. Every open: copies its bundled code over ~/CaDence/code if the app is newer,
 //      starts the app's local server (code/app/server.py) and shows it in this window.
 //   3. Closing the window stops the server. An analysis that is running is asked about.
 //
@@ -17,8 +17,14 @@ import WebKit
 
 let env = ProcessInfo.processInfo.environment
 let fm = FileManager.default
-let base = env["CNP_BASE"] ?? (Bundle.main.object(forInfoDictionaryKey: "CNPBase") as? String)
-    ?? (NSHomeDirectory() + "/iNeuron-NetSync")
+// A Mac that was set up under the program's old name (until 2026-12-27) keeps that folder:
+// the tools in it, about 4 GB, cannot be moved and should not be downloaded twice.
+func usualBase() -> String {
+    let now = NSHomeDirectory() + "/CaDence", before = NSHomeDirectory() + "/iNeuron-NetSync"
+    if !fm.fileExists(atPath: now + "/conda") && fm.fileExists(atPath: before + "/conda/envs") { return before }
+    return now
+}
+let base = env["CNP_BASE"] ?? (Bundle.main.object(forInfoDictionaryKey: "CNPBase") as? String) ?? usualBase()
 let bundledCode = Bundle.main.resourcePath! + "/code"
 let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "dev"
 let envNames = ["suite2p", "cascade", "analysis", "gui"]
@@ -87,8 +93,8 @@ class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, 
         cfg.userContentController.add(self, name: "cnp")
         win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 860),
                        styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        win.title = "iNeuron-NetSync"; win.delegate = self; win.minSize = NSSize(width: 940, height: 620)
-        win.center(); win.setFrameAutosaveName("iNeuronNetSyncMain")
+        win.title = "CaDence"; win.delegate = self; win.minSize = NSSize(width: 940, height: 620)
+        win.center(); win.setFrameAutosaveName("CaDenceMain")
         web = DropWeb(frame: win.contentView!.bounds, configuration: cfg)
         web.autoresizingMask = [.width, .height]; web.navigationDelegate = self; web.uiDelegate = self
         web.registerForDraggedTypes([.fileURL])
@@ -110,9 +116,9 @@ class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, 
             }
             item.submenu = m; bar.addItem(item)
         }
-        menu("iNeuron-NetSync", [("About iNeuron-NetSync", #selector(about), ""), ("-", nil, ""),
-                                 ("Hide iNeuron-NetSync", #selector(NSApplication.hide(_:)), "h"), ("-", nil, ""),
-                                 ("Quit iNeuron-NetSync", #selector(NSApplication.terminate(_:)), "q")])
+        menu("CaDence", [("About CaDence", #selector(about), ""), ("-", nil, ""),
+                                 ("Hide CaDence", #selector(NSApplication.hide(_:)), "h"), ("-", nil, ""),
+                                 ("Quit CaDence", #selector(NSApplication.terminate(_:)), "q")])
         menu("File", [("Open Movie Folder…", #selector(openFolder), "o"), ("-", nil, ""),
                       ("Close Window", #selector(NSWindow.performClose(_:)), "w")])
         menu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("-", nil, ""),
@@ -122,17 +128,17 @@ class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, 
         NSApp.mainMenu = bar
     }
     @objc func about() {
-        let a = NSAlert(); a.messageText = "iNeuron-NetSync"
+        let a = NSAlert(); a.messageText = "CaDence"
         a.informativeText = "Turns calcium movies of neurons into numbers.\nBuild \(build)\n\nIts tools are in:\n\(base)"
         a.runModal()
     }
     @objc func openFolder() { if server != nil { web.evaluateJavaScript("chooseFolder()", completionHandler: nil) } }
 
-    func fail(_ m: String) { let a = NSAlert(); a.messageText = "iNeuron-NetSync could not start"; a.informativeText = m; a.runModal(); NSApp.terminate(nil) }
+    func fail(_ m: String) { let a = NSAlert(); a.messageText = "CaDence could not start"; a.informativeText = m; a.runModal(); NSApp.terminate(nil) }
 
     // ── The program itself ────────────────────────────────────────────────
     func startProgram() {
-        web.loadHTMLString("<body style='font:17px -apple-system;display:grid;place-items:center;height:95vh;color:#667;background:Canvas'><div>Starting iNeuron-NetSync…</div><style>:root{color-scheme:light dark}</style></body>", baseURL: nil)
+        web.loadHTMLString("<body style='font:17px -apple-system;display:grid;place-items:center;height:95vh;color:#667;background:Canvas'><div>Starting CaDence…</div><style>:root{color-scheme:light dark}</style></body>", baseURL: nil)
         // A newer app brings newer code; the tools (environments) stay as they are.
         let stamp = "\(base)/.app_code_build"
         if (try? String(contentsOfFile: stamp, encoding: .utf8)) != build || !fm.fileExists(atPath: "\(base)/code/app/server.py") {
@@ -197,7 +203,7 @@ class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, 
         stopped = nil; step = 0; floor = 0; ceiling = 0.01; shown = 0; lastLines = []; setupDone = false
         words = "Getting ready"
         awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated],
-                                                      reason: "Setting up iNeuron-NetSync")
+                                                      reason: "Setting up CaDence")
         let p = Process(), pipe = Pipe()
         // Its own process group, so that quitting stops everything the installer started.
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
@@ -321,14 +327,14 @@ class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, 
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         if setup != nil {
             let a = NSAlert(); a.messageText = "Stop the setup?"
-            a.informativeText = "What is already downloaded is kept. The setup continues from there the next time you open iNeuron-NetSync."
+            a.informativeText = "What is already downloaded is kept. The setup continues from there the next time you open CaDence."
             a.addButton(withTitle: "Keep Setting Up"); a.addButton(withTitle: "Stop and Quit")
             if a.runModal() == .alertFirstButtonReturn { return .terminateCancel }
         } else if let p = server, p.isRunning, let runs = ask("active_runs", [:]) as? [[String: Any]], !runs.isEmpty {
             let names = runs.compactMap { $0["name"] as? String }.joined(separator: ", ")
             if env["CNP_TEST_PICTURE"] != nil { print("still running at quit: \(names)"); return .terminateNow }
             let a = NSAlert(); a.messageText = "An analysis is still running"
-            a.informativeText = "Folder: \(names)\n\nIt can keep running while iNeuron-NetSync is closed. Its progress is here when you open the app again."
+            a.informativeText = "Folder: \(names)\n\nIt can keep running while CaDence is closed. Its progress is here when you open the app again."
             a.addButton(withTitle: "Quit and Keep It Running"); a.addButton(withTitle: "Stop the Analysis and Quit"); a.addButton(withTitle: "Cancel")
             let r = a.runModal()
             if r == .alertThirdButtonReturn { return .terminateCancel }

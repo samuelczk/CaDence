@@ -397,12 +397,12 @@ def test_windows_program():
     assert r.returncode == 0 and (other / "thesis.docx").read_text() == "precious"
 
     # The progress reader, on the lines the Windows installer prints.
-    good = ["Installing into: C:\\iNeuron-NetSync"] + [f"==> {n}/7  step" for n in range(1, 4)] + \
+    good = ["Installing into: C:\\CaDence"] + [f"==> {n}/7  step" for n in range(1, 4)] + \
            ["  building suite2p ...", "  building gui ..."] + [f"==> {n}/7  step" for n in range(4, 8)]
     (work / "ok.log").write_text("\r\n".join(good + ["INSTALLATION COMPLETE - self-test PASSED."]) + "\r\n")
     (work / "bad.log").write_text("\r\n".join(good[:5] + ["  STOPPED: Could not build the suite2p environment."]) + "\r\n")
     r = run("--parse-log", str(work / "ok.log"))
-    assert r.returncode == 0 and "COMPLETE" in r.stdout and "into: C:\\iNeuron-NetSync" in r.stdout, r.stdout
+    assert r.returncode == 0 and "COMPLETE" in r.stdout and "into: C:\\CaDence" in r.stdout, r.stdout
     shown = [float(l.split()[2].rstrip("%")) for l in r.stdout.splitlines() if l.startswith("step")]
     assert shown == sorted(shown) and shown[-1] == 100.0, shown          # the bar never goes back
     r = run("--parse-log", str(work / "bad.log"))

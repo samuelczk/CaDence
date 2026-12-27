@@ -1,4 +1,9 @@
-# How to install and use iNeuron-NetSync
+# How to install and use CaDence
+
+> **The name changed.** CaDence was called *iNeuron-NetSync* until December 2026. The
+> download is still named `iNeuron-NetSync-main`, and a computer that was set up under
+> the old name keeps its folder (`iNeuron-NetSync` where this guide says `CaDence`).
+> Nothing has to be installed again.
 
 This guide takes you from **nothing installed** to **analysed recordings**. You do not
 need to know anything about programming or GitHub. Follow the steps in order. After
@@ -60,14 +65,14 @@ indicator, contact us first: the spike-inference model has to match the indicato
 
 > ✅ **You should see**, at the end, in green:
 > `INSTALLATION COMPLETE - self-test PASSED.`
-> and a new **iNeuron-NetSync** icon on your Desktop. Press any key to close the window.
+> and a new **CaDence** icon on your Desktop. Press any key to close the window.
 >
 > ❌ **If it says `STOPPED:`** the line after it says why, in plain words. See
 > [Troubleshooting](#troubleshooting). The installer is safe to run again: it continues
 > where it stopped.
 
-**Where things go:** the program is installed in `C:\iNeuron-NetSync`, or in
-`C:\Users\<you>\iNeuron-NetSync` if your PC does not allow the first. Two helper folders
+**Where things go:** the program is installed in `C:\CaDence`, or in
+`C:\Users\<you>\CaDence` if your PC does not allow the first. Two helper folders
 are created in `C:\Users\<you>`: `Cascade` and `.cellpose`. Nothing else on the PC is
 changed, and Python programs you may already have are not touched.
 
@@ -105,12 +110,12 @@ double-click it if it does not unpack by itself. In Terminal, type `bash` and **
 
 > ✅ **You should see**, at the end, in green:
 > `INSTALLATION COMPLETE - self-test PASSED.`
-> and a new **iNeuron-NetSync** icon on your Desktop.
+> and a new **CaDence** icon on your Desktop.
 >
 > ❌ **If it says `STOPPED`**, see [Troubleshooting](#troubleshooting). It is safe to run
 > again: it continues where it stopped.
 
-**Where things go:** `~/iNeuron-NetSync` (the program), plus `~/Cascade` and `~/.cellpose`
+**Where things go:** `~/CaDence` (the program), plus `~/Cascade` and `~/.cellpose`
 in your home folder. Nothing else is changed. If you already have Python or conda, they
 are not touched.
 
@@ -120,11 +125,11 @@ are not touched.
 
 ### Step 1 — Open the program
 
-**Double-click iNeuron-NetSync** on the Desktop.
+**Double-click CaDence** on the Desktop.
 
 - A black (Windows) or white (Mac) text window opens: this is the program's engine room.
   **Keep it open while you work.** Closing it closes the program.
-- After a few seconds your web browser opens a page titled **iNeuron-NetSync**.
+- After a few seconds your web browser opens a page titled **CaDence**.
   It runs **only on your computer**. Nothing is uploaded to the internet.
 - *Mac, first time only:* macOS may ask whether Terminal may access a folder (Desktop,
   Documents, an external drive). Click **Allow**.
@@ -178,7 +183,7 @@ On Windows, start big folders before a weekend, or split them across several PCs
 analyses its own folder).
 
 **You can close the browser tab** and the analysis keeps running. To check on it, open
-**iNeuron-NetSync** again and pick the same folder. Keep the computer switched on. The
+**CaDence** again and pick the same folder. Keep the computer switched on. The
 program stops it from going to sleep by itself, but **a laptop still sleeps when its lid
 is closed**, so leave the lid open and the charger plugged in.
 
@@ -243,8 +248,8 @@ produce a result. Each recording's settings are saved next to its results
 (`RESULTS/<well>_detection_settings.json`), and the **Compare my groups** page warns you if
 the recordings you compare were detected with different settings.
 
-Your profiles are stored in the install folder (`C:\iNeuron-NetSync\profiles` or
-`~/iNeuron-NetSync/profiles`), so updating the program keeps them. To share one with
+Your profiles are stored in the install folder (`C:\CaDence\profiles` or
+`~/CaDence/profiles`), so updating the program keeps them. To share one with
 another lab, send them that `.json` file to put in the same folder.
 
 ### Comparing groups
@@ -295,9 +300,9 @@ stages on a small synthetic movie.
 ## Uninstalling
 
 Delete these folders and the Desktop icon:
-- Windows: `C:\iNeuron-NetSync` (or `C:\Users\<you>\iNeuron-NetSync`),
+- Windows: `C:\CaDence` (or `C:\Users\<you>\CaDence`),
   `C:\Users\<you>\Cascade`, `C:\Users\<you>\.cellpose`
-- Mac: `~/iNeuron-NetSync`, `~/Cascade`, `~/.cellpose`
+- Mac: `~/CaDence`, `~/Cascade`, `~/.cellpose`
   (in Finder: **Go → Home**; press **⌘ Shift .** to see hidden folders such as `.cellpose`)
 
 ---
@@ -314,9 +319,9 @@ send that file along with any question.
 | **`STOPPED: Cannot reach the internet`** | The PC is offline, or the lab network blocks the download sites. Ask IT to allow `conda.anaconda.org`, `pypi.org`, `files.pythonhosted.org`, `github.com` and `drive.switch.ch`. |
 | **`STOPPED: Could not download the CASCADE model`** | The CASCADE model server (`drive.switch.ch`) is blocked. Ask IT to allow it, or ask us for the two model folders and copy them into `Cascade\Pretrained_models`. Then run the installer again. |
 | **`STOPPED: Could not build the … environment`** / **`Could not install packages`** | Usually a download that broke halfway. Run the installer again. If it fails twice at the same place, send us `install_log.txt`. |
-| Installing **TensorFlow** fails with *"No such file or directory"* (Windows) | The install folder path is too long for Windows. Ask IT to either allow creating `C:\iNeuron-NetSync`, or enable "Win32 long paths". Then run again. |
+| Installing **TensorFlow** fails with *"No such file or directory"* (Windows) | The install folder path is too long for Windows. Ask IT to either allow creating `C:\CaDence`, or enable "Win32 long paths". Then run again. |
 | The installer **seems frozen** | It is almost always still working: antivirus checks each of the tens of thousands of files it writes. Wait. Only if nothing at all changes for over an hour, close it and run it again; it resumes. |
-| **`STOPPED: … contains a space or an accented letter`** | Your Windows user name has a space, and `C:\iNeuron-NetSync` could not be created. Ask IT to allow creating that folder. |
+| **`STOPPED: … contains a space or an accented letter`** | Your Windows user name has a space, and `C:\CaDence` could not be created. Ask IT to allow creating that folder. |
 | **`The self-test FAILED`** | The lines marked `FAIL` above it say which part. Send us `install_log.txt`. |
 | The browser page **does not open** | Wait 30 seconds, then type `localhost:8501` in your browser's address bar. |
 | **Check my movies** says the files **"do not say how fast they were filmed"** | Your TIFs carry no timestamps. Type the frames per second under **Options**. |
@@ -332,8 +337,8 @@ send that file along with any question.
 
 - **Command line / overnight runs.** The page's **Analyze my movies** runs
   `tools/analyze_folder.py` with the install's own Python. You can run it directly:
-  - Windows: `C:\iNeuron-NetSync\conda\envs\analysis\python.exe C:\iNeuron-NetSync\code\tools\analyze_folder.py "D:\plate" --indicator jgcamp8s --delete-bin`
-  - Mac: `~/iNeuron-NetSync/conda/envs/analysis/bin/python ~/iNeuron-NetSync/code/tools/analyze_folder.py ~/data/plate --indicator jgcamp8s --delete-bin`
+  - Windows: `C:\CaDence\conda\envs\analysis\python.exe C:\CaDence\code\tools\analyze_folder.py "D:\plate" --indicator jgcamp8s --delete-bin`
+  - Mac: `~/CaDence/conda/envs/analysis/bin/python ~/CaDence/code/tools/analyze_folder.py ~/data/plate --indicator jgcamp8s --delete-bin`
 
   Add `--dry-run` to only list the recordings. `--fps 10` sets the frame rate for TIFs
   without timestamps.

@@ -125,6 +125,6 @@ def build(folder: Path, recs: list, info: dict, choices: dict, version: str) -> 
     p.append("<p class='sub' style='margin-top:10px'>Togetherness runs from −1 to 1: about 0 means each cell "
              "fires on its own, towards 1 means the cells fire at the same moments. A network burst is a "
              "moment when a large share of the cells fire together.</p>")
-    p.append(f"<p class='foot'>Made with iNeuron-NetSync {e(version)}. Every number comes from the workbooks "
+    p.append(f"<p class='foot'>Made with CaDence {e(version)}. Every number comes from the workbooks "
              "in the RESULTS folder; this page adds nothing of its own.</p></body></html>")
     return "\n".join(p)

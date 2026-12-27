@@ -1,4 +1,12 @@
-# iNeuron-NetSync — repo guide
+# CaDence — repo guide
+
+**Name:** CaDence since 2026-12-27 (Ca = calcium, cadence = rhythm); before that
+iNeuron-NetSync. Still under the old name ON PURPOSE: the GitHub address
+(`samuelczk/iNeuron-NetSync`, so also the ZIP's `iNeuron-NetSync-main` folder and the
+unpublished Docker image name), this folder on the lab Mac, and the five files shared
+byte-for-byte with the lab. New installs go to `~/CaDence` / `C:\CaDence`; an install
+made under the old name is found and used where it is (both installers, both apps).
+`CNP_*` variable names are unchanged.
 
 Shareable, CPU-only distribution of the calcium pipeline for OTHER LABS (non-programmers).
 Main path: the **one-click install** (`INSTALL_WINDOWS.bat` / `INSTALL_MAC.sh` → `install/`)

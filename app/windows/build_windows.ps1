@@ -1,5 +1,5 @@
 # Build the Windows app on Windows itself, with the C# compiler that is part of Windows.
-# Started by build_windows.bat. Makes dist\iNeuron-NetSync.exe. Keep this file plain ASCII.
+# Started by build_windows.bat. Makes dist\CaDence.exe. Keep this file plain ASCII.
 # (On a Mac, build_windows.sh makes the same program with Mono.)
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
@@ -13,7 +13,7 @@ $Version = (Get-Content (Join-Path $Repo 'app\VERSION') -Raw).Trim()
 $Build = "$Version." + (Get-Date -Format 'yyyyMMddHHmmss')
 $Work = Join-Path ([IO.Path]::GetTempPath()) ("cnp_build_" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $Work, $Out | Out-Null
-Write-Host "==> building iNeuron-NetSync for Windows $Version (build $Build)"
+Write-Host "==> building CaDence for Windows $Version (build $Build)"
 try {
     # 1. the pipeline's code, packed with forward slashes in the names
     $skip = @('.git', 'dist', '.github', '.claude', '__pycache__')
@@ -58,7 +58,7 @@ try {
     [IO.File]::WriteAllText($buildTxt, $Build)
 
     # 2. the program
-    $exe = Join-Path $Out 'iNeuron-NetSync.exe'
+    $exe = Join-Path $Out 'CaDence.exe'
     & $Csc /nologo /optimize+ /target:winexe /platform:anycpu "/out:$exe" `
         "/win32icon:$(Join-Path $Here 'icon.ico')" `
         /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll `

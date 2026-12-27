@@ -1,4 +1,4 @@
-// iNeuron-NetSync for Windows: the one program people download and double-click.
+// CaDence for Windows: the one program people download and double-click.
 //
 // First open: asks, then sets everything up (runs install\install_windows.ps1 behind a
 // progress bar). Every open: starts the app's own small server (app\server.py, in the `gui`
@@ -100,20 +100,29 @@ static class Install
         return Tools(b) && File.Exists(Path.Combine(b, ".app_ready"));
     }
 
-    /// The same places install_windows.ps1 uses, in the same order.
-    public static List<string> Places()
+    const string OldName = "iNeuron-NetSync";        // this program's name until 2026-12-27
+
+    /// The same places install_windows.ps1 uses, in the same order. With `before`, also the
+    /// folders of an install made under the old name: its tools cannot be moved, and nobody
+    /// should have to download them twice, so such an install is used where it is.
+    public static List<string> Places(bool before)
     {
         var list = new List<string>();
         string given = Env.Get("CNP_BASE");
         if (given != null) { list.Add(given); return list; }
-        if (Env.Win) list.Add(@"C:\iNeuron-NetSync");
-        list.Add(Path.Combine(Home(), "iNeuron-NetSync"));
+        if (Env.Win) list.Add(@"C:\CaDence");
+        list.Add(Path.Combine(Home(), "CaDence"));
+        if (before)
+        {
+            if (Env.Win) list.Add(@"C:\" + OldName);
+            list.Add(Path.Combine(Home(), OldName));
+        }
         return list;
     }
 
     public static string Find()
     {
-        foreach (string p in Places()) if (Ready(p)) return p;
+        foreach (string p in Places(true)) if (Ready(p)) return p;
         return null;
     }
 
@@ -134,8 +143,8 @@ static class Install
     /// first place that can be written to.
     public static string Choose()
     {
-        List<string> places = Places();
-        foreach (string p in places) if (Tools(p)) return p;
+        foreach (string p in Places(true)) if (Tools(p)) return p;
+        List<string> places = Places(false);
         foreach (string p in places) if (Writable(p)) return p;
         return places[places.Count - 1];
     }
@@ -401,12 +410,12 @@ static class Browser
     }
 
     /// The window's own browser profile. In this person's private folder, not in the install
-    /// (C:\iNeuron-NetSync can be read by every account on the PC, and the browser's
+    /// (C:\CaDence can be read by every account on the PC, and the browser's
     /// history there would hold the key).
     public static string Profile()
     {
         string local = Env.Get("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return Path.Combine(local, "iNeuron-NetSync", "app_window");
+        return Path.Combine(local, "CaDence", "app_window");
     }
 
     public static string Arguments(string url, string profile)
@@ -577,7 +586,7 @@ sealed class SetupForm : Form
     {
         this.auto = auto;
         BaseDir = Install.Choose();
-        Text = "iNeuron-NetSync";
+        Text = "CaDence";
         Font = new Font("Segoe UI", 9.75f);
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(700, 600);
@@ -626,7 +635,7 @@ sealed class SetupForm : Form
 
     void Welcome()
     {
-        title.Text = "Set up iNeuron-NetSync";
+        title.Text = "Set up CaDence";
         if (Install.Tools(BaseDir))
             body.Text = "The tools this program needs are already on this PC (in " + BaseDir + "). " +
                 "Before the first use it tests that they work, which takes about 10 to 20 minutes. " +
@@ -686,10 +695,10 @@ sealed class SetupForm : Form
         Failed = false; running = true; stopping = false;
         progress.Step = 0; progress.Floor = 0; progress.Ceiling = 0.01; progress.Shown = 0;
         progress.Stopped = null; progress.Complete = false; progress.Words = "Getting ready...";
-        title.Text = "Setting up iNeuron-NetSync";
+        title.Text = "Setting up CaDence";
         body.Text = "This runs by itself. You can use the PC for other things; keep it switched on and " +
             "plugged in. If you close this window the setup stops, and continues from where it was the " +
-            "next time you open iNeuron-NetSync.";
+            "next time you open CaDence.";
         go.Visible = false; showLog.Visible = false;
         later.Text = "Stop";
         details.Visible = true; details.Clear();
@@ -702,6 +711,11 @@ sealed class SetupForm : Form
         si.RedirectStandardOutput = true;
         si.RedirectStandardError = true;
         si.RedirectStandardInput = true;
+        // Started from a newer PowerShell (version 7), this program would hand that one's
+        // module list on to Windows' own PowerShell, which then loads the wrong unzip tool
+        // and stops at step 4 (seen on the first real Windows run, 2026-12-27). Without the
+        // variable, Windows PowerShell uses its own list.
+        if (si.EnvironmentVariables.ContainsKey("PSModulePath")) si.EnvironmentVariables.Remove("PSModulePath");
         si.EnvironmentVariables["CNP_BASE"] = BaseDir;
         si.EnvironmentVariables["CNP_APP"] = "1";
         si.EnvironmentVariables["CNP_APP_EXE"] = Application.ExecutablePath;
@@ -780,7 +794,7 @@ sealed class SetupForm : Form
     {
         if (!running) return;
         if (!auto && MessageBox.Show(this, "Stop the setup?\r\n\r\nWhat is already downloaded is kept. The setup " +
-                "continues from there the next time you open iNeuron-NetSync.", "iNeuron-NetSync",
+                "continues from there the next time you open CaDence.", "CaDence",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
         {
             e.Cancel = true;
@@ -803,7 +817,7 @@ sealed class NoticeForm : Form
     /// A small window with one message; with a button it stays until the person closes it.
     public NoticeForm(string words, string button)
     {
-        Text = "iNeuron-NetSync";
+        Text = "CaDence";
         Font = new Font("Segoe UI", 10.5f);
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(440, button == null ? 110 : 170);
@@ -840,12 +854,12 @@ static class Gui
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool mine;
-        using (var only = new Mutex(true, "iNeuron-NetSync-app-window", out mine))
+        using (var only = new Mutex(true, "CaDence-app-window", out mine))
         {
             if (!mine)
             {
-                Env.Box("iNeuron-NetSync is already open. Look for its window in the taskbar.",
-                        "iNeuron-NetSync", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Env.Box("CaDence is already open. Look for its window in the taskbar.",
+                        "CaDence", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 0;
             }
             string b = Install.Find();
@@ -865,7 +879,7 @@ static class Gui
 
     static int Program(string b)
     {
-        var splash = new NoticeForm("Starting iNeuron-NetSync...", null);
+        var splash = new NoticeForm("Starting CaDence...", null);
         splash.Show();
         Application.DoEvents();
         KeepACopy(b);
@@ -891,8 +905,8 @@ static class Gui
             splash.Close();
             string last = server.LastLines(12);
             server.Stop();
-            Env.Box("iNeuron-NetSync could not start.\r\n\r\n" + (last.Length > 0 ? last + "\r\n\r\n" : "") +
-                "The details are in " + Path.Combine(b, "app_log.txt"), "iNeuron-NetSync",
+            Env.Box("CaDence could not start.\r\n\r\n" + (last.Length > 0 ? last + "\r\n\r\n" : "") +
+                "The details are in " + Path.Combine(b, "app_log.txt"), "CaDence",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
@@ -908,8 +922,8 @@ static class Gui
         if (window == null || !Browser.WaitClosed(window, profile))
         {                                       // no Edge or Chrome, or it would not open: the usual browser, and a window to close
             try { Process.Start(server.Url); } catch { }
-            Application.Run(new NoticeForm("iNeuron-NetSync is open in your web browser.\r\n" +
-                "Close this window when you are done.", "Close iNeuron-NetSync"));
+            Application.Run(new NoticeForm("CaDence is open in your web browser.\r\n" +
+                "Close this window when you are done.", "Close CaDence"));
         }
 
         Dictionary<string, string> runs = server.ActiveRuns();
@@ -917,7 +931,7 @@ static class Gui
         {
             string names = string.Join(", ", new List<string>(runs.Values).ToArray());
             DialogResult r = Env.Box("An analysis is still running (" + names + ").\r\n\r\n" +
-                "Yes: let it finish in the background. Open iNeuron-NetSync again to see how far it is.\r\n" +
+                "Yes: let it finish in the background. Open CaDence again to see how far it is.\r\n" +
                 "No: stop it now. Movies that are finished are kept.", "Keep the analysis running?",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r == DialogResult.No)
@@ -932,13 +946,13 @@ static class Gui
         return 0;
     }
 
-    /// The Desktop shortcut points at <install>\iNeuron-NetSync.exe; keep that copy current
+    /// The Desktop shortcut points at <install>\CaDence.exe; keep that copy current
     /// when a newer download is opened from somewhere else.
     static void KeepACopy(string b)
     {
         try
         {
-            string me = Application.ExecutablePath, there = Path.Combine(b, "iNeuron-NetSync.exe");
+            string me = Application.ExecutablePath, there = Path.Combine(b, "CaDence.exe");
             if (string.Equals(Path.GetFullPath(me), Path.GetFullPath(there), StringComparison.OrdinalIgnoreCase)) return;
             if (!File.Exists(there) || File.GetLastWriteTimeUtc(me) > File.GetLastWriteTimeUtc(there))
                 File.Copy(me, there, true);
@@ -960,7 +974,7 @@ static class Checks
         try
         {
             b = Env.Get("CNP_BASE") ?? Install.Find();
-            if (b == null) { Say("FAIL  no finished install found in: " + string.Join(", ", Install.Places().ToArray())); return 1; }
+            if (b == null) { Say("FAIL  no finished install found in: " + string.Join(", ", Install.Places(true).ToArray())); return 1; }
             Say("install: " + b + "   build inside this program: " + Code.Build());
             if (!Install.Tools(b)) { Say("FAIL  the four environments are not all built there"); return 1; }
             if (Array.IndexOf(args, "--no-sync") < 0) Say("code " + (Code.Sync(b) ? "unpacked" : "already current"));
@@ -1042,7 +1056,7 @@ static class Start
         {
             Console.Error.WriteLine(ex);
             if (Array.IndexOf(args, "--setup-auto") >= 0) return 1;      // nobody is there to read a box
-            try { MessageBox.Show("iNeuron-NetSync ran into a problem:\r\n\r\n" + ex.Message, "iNeuron-NetSync"); } catch { }
+            try { MessageBox.Show("CaDence ran into a problem:\r\n\r\n" + ex.Message, "CaDence"); } catch { }
             return 1;
         }
     }

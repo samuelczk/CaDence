@@ -1,9 +1,9 @@
 # ============================================================================
-# iNeuron-NetSync - one-click installer for Windows
+# CaDence - one-click installer for Windows
 #
 # Started by double-clicking INSTALL_WINDOWS.bat. No administrator password is
-# needed: everything goes into one folder (C:\iNeuron-NetSync, or
-# %USERPROFILE%\iNeuron-NetSync if that is not allowed) plus %USERPROFILE%\Cascade
+# needed: everything goes into one folder (C:\CaDence, or
+# %USERPROFILE%\CaDence if that is not allowed) plus %USERPROFILE%\Cascade
 # and %USERPROFILE%\.cellpose. Nothing else on the PC is changed.
 #
 # What it does:
@@ -13,7 +13,7 @@
 #      reference numbers were produced with (suite2p, cascade, analysis, gui).
 #   3. Downloads CASCADE with its two jGCaMP8 models, and the Cellpose model.
 #   4. Copies the pipeline code to <install>\code.
-#   5. Puts an "iNeuron-NetSync" shortcut on the Desktop.
+#   5. Puts a "CaDence" shortcut on the Desktop.
 #   6. Runs a self-test on synthetic data and says PASSED or FAILED.
 #
 # The Windows app (app\windows\Launcher.cs) runs this file too, behind a progress bar it
@@ -58,12 +58,23 @@ function Test-Writable($dir) {
         return $true
     } catch { return $false }
 }
+# A PC that was set up under this program's old name (until 2026-12-27) keeps that folder:
+# the tools in it cannot be moved, and nobody should have to download them twice.
+$OldName = 'iNeuron-NetSync'
+$OldC = "C:\$OldName"
+$OldHome = Join-Path $env:USERPROFILE $OldName
+$NewHome = Join-Path $env:USERPROFILE 'CaDence'
+$HasNew = (Test-Path 'C:\CaDence\conda') -or (Test-Path (Join-Path $NewHome 'conda'))
 if ($env:CNP_BASE) {
     $Base = $env:CNP_BASE
-} elseif (Test-Writable 'C:\iNeuron-NetSync') {
-    $Base = 'C:\iNeuron-NetSync'
+} elseif ((-not $HasNew) -and (Test-Path (Join-Path $OldC 'conda\envs'))) {
+    $Base = $OldC
+} elseif ((-not $HasNew) -and (Test-Path (Join-Path $OldHome 'conda\envs'))) {
+    $Base = $OldHome
+} elseif (Test-Writable 'C:\CaDence') {
+    $Base = 'C:\CaDence'
 } else {
-    $Base = Join-Path $env:USERPROFILE 'iNeuron-NetSync'
+    $Base = Join-Path $env:USERPROFILE 'CaDence'
 }
 if (-not (Test-Writable $Base)) { Die "Cannot create the install folder $Base." }
 $CondaHome = Join-Path $Base 'conda'
@@ -71,7 +82,7 @@ $Code = Join-Path $Base 'code'
 $script:Log = Join-Path $Base 'install_log.txt'
 Start-Transcript -Path $script:Log -Append | Out-Null
 
-Write-Host "iNeuron-NetSync installer - $(Get-Date)"
+Write-Host "CaDence installer - $(Get-Date)"
 Write-Host "Installing into: $Base"
 
 # ---------------------------------------------------------------- 1. checks
@@ -82,7 +93,7 @@ if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 
 }
 Ok "Windows $([Environment]::OSVersion.Version), 64-bit"
 if ($Base -match '[^\x21-\x7E]') {
-    Die "The install folder path ($Base) contains a space or an accented letter. Ask IT to allow creating C:\iNeuron-NetSync, or set CNP_BASE to a simple path."
+    Die "The install folder path ($Base) contains a space or an accented letter. Ask IT to allow creating C:\CaDence, or set CNP_BASE to a simple path."
 }
 $drive = (Get-Item $Base).PSDrive
 $freeGB = [math]::Floor($drive.Free / 1GB)
@@ -103,7 +114,7 @@ if (-not $online) {
 Ok 'internet connection works'
 $lp = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -ErrorAction SilentlyContinue).LongPathsEnabled
 if ($lp -ne 1 -and $Base.Length -gt 20) {
-    Note "Windows long paths are off and the install folder ($Base) is long. If installing TensorFlow fails with 'No such file or directory', ask IT to enable long paths or to allow C:\iNeuron-NetSync."
+    Note "Windows long paths are off and the install folder ($Base) is long. If installing TensorFlow fails with 'No such file or directory', ask IT to enable long paths or to allow C:\CaDence."
 }
 Note 'Antivirus software scans every file the installer writes. On some lab PCs that makes this take 1-3 hours. A step that seems stuck is usually still working - please leave the window open.'
 
@@ -227,12 +238,12 @@ if ((Resolve-Path $Src).Path -ne $Code) {
     Ok "code copied to $Code"
 }
 
-$launcher = Join-Path $Base 'iNeuron-NetSync.bat'
+$launcher = Join-Path $Base 'CaDence.bat'
 $gui = EnvPy 'gui'
 @"
 @echo off
-title iNeuron-NetSync
-REM Opens iNeuron-NetSync in your web browser.
+title CaDence
+REM Opens CaDence in your web browser.
 REM Keep this window open while you work; closing it closes the program.
 set "CNP_CONDA_BASE=$CondaHome"
 set PYTHONUTF8=1
@@ -242,18 +253,18 @@ if not exist "%USERPROFILE%\.streamlit\credentials.toml" (
   > "%USERPROFILE%\.streamlit\credentials.toml" echo [general]
   >> "%USERPROFILE%\.streamlit\credentials.toml" echo email = ""
 )
-echo Starting iNeuron-NetSync - your browser will open in a moment.
+echo Starting CaDence - your browser will open in a moment.
 echo Keep this window open while you use it. Close it when you are done.
 "$gui" -m streamlit run "$Code\gui\app.py" --server.address localhost --server.headless false --client.toolbarMode minimal
 pause
 "@ | Set-Content -Path $launcher -Encoding ASCII
 
-# Run by the app (iNeuron-NetSync.exe, which sets CNP_APP=1): the Desktop shortcut opens
+# Run by the app (CaDence.exe, which sets CNP_APP=1): the Desktop shortcut opens
 # the app itself, from a copy kept in the install folder, so the download can be deleted.
 # The .bat above stays as the way to open the older page in a web browser.
 $target = $launcher
 if ($env:CNP_APP -eq '1' -and $env:CNP_APP_EXE -and (Test-Path -LiteralPath $env:CNP_APP_EXE)) {
-    $appExe = Join-Path $Base 'iNeuron-NetSync.exe'
+    $appExe = Join-Path $Base 'CaDence.exe'
     $target = $env:CNP_APP_EXE
     try {
         if ((Resolve-Path -LiteralPath $env:CNP_APP_EXE).Path -ne $appExe) {
@@ -269,12 +280,19 @@ if ($env:CNP_APP -eq '1' -and $env:CNP_APP_EXE -and (Test-Path -LiteralPath $env
 try {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $ws = New-Object -ComObject WScript.Shell
-    $lnk = $ws.CreateShortcut((Join-Path $desktop 'iNeuron-NetSync.lnk'))
+    $lnk = $ws.CreateShortcut((Join-Path $desktop 'CaDence.lnk'))
     $lnk.TargetPath = $target
     $lnk.WorkingDirectory = $Base
-    $lnk.Description = 'iNeuron-NetSync'
+    $lnk.Description = 'CaDence'
     $lnk.Save()
-    Ok 'shortcut placed on the Desktop: "iNeuron-NetSync"'
+    Ok 'shortcut placed on the Desktop: "CaDence"'
+    # The shortcut and launcher this installer made under the old name, if they are still its own.
+    $oldBat = Join-Path $Base "$OldName.bat"
+    $oldLnk = Join-Path $desktop "$OldName.lnk"
+    if (Test-Path -LiteralPath $oldLnk) {
+        if ($ws.CreateShortcut($oldLnk).TargetPath -eq $oldBat) { Remove-Item -LiteralPath $oldLnk -Force -ErrorAction SilentlyContinue }
+    }
+    if (Test-Path -LiteralPath $oldBat) { Remove-Item -LiteralPath $oldBat -Force -ErrorAction SilentlyContinue }
 } catch {
     Note "Could not make a Desktop shortcut. Start the program by double-clicking $target"
 }
@@ -289,6 +307,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host ''
 Write-Host 'INSTALLATION COMPLETE - self-test PASSED.' -ForegroundColor Green
-if ($env:CNP_APP -ne '1') { Write-Host 'To start: double-click "iNeuron-NetSync" on your Desktop.' }
+if ($env:CNP_APP -ne '1') { Write-Host 'To start: double-click "CaDence" on your Desktop.' }
 try { Stop-Transcript | Out-Null } catch {}
 exit 0

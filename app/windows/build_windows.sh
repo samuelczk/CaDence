@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Windows app (dist/iNeuron-NetSync.exe) on a Mac or Linux machine that has Mono.
+# Build the Windows app (dist/CaDence.exe) on a Mac or Linux machine that has Mono.
 #
 #     bash app/windows/build_windows.sh
 #
@@ -19,7 +19,7 @@ VERSION="$(tr -d '[:space:]' < "$REPO/app/VERSION")"
 BUILD="$VERSION.$(date +%Y%m%d%H%M%S)"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT" "$WORK/code"
-echo "==> building iNeuron-NetSync for Windows $VERSION (build $BUILD)"
+echo "==> building CaDence for Windows $VERSION (build $BUILD)"
 
 # 1. the pipeline's code: every file git would ship (tracked or new, not ignored), no caches
 ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard ) \
@@ -39,17 +39,17 @@ if LC_ALL=C grep -q '[^ -~]' <(tr -d '\n\r\t' < "$HERE/Launcher.cs"); then
   echo "Launcher.cs is not plain ASCII"; exit 1
 fi
 mcs -langversion:5 -optimize+ -target:winexe -platform:anycpu \
-    -out:"$OUT/iNeuron-NetSync.exe" -win32icon:"$HERE/icon.ico" \
+    -out:"$OUT/CaDence.exe" -win32icon:"$HERE/icon.ico" \
     -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.IO.Compression.dll \
     -r:System.Web.Extensions.dll -r:System.Management.dll \
     -resource:"$WORK/code.zip",code.zip -resource:"$WORK/build.txt",build.txt \
     "$HERE/Launcher.cs"
-chmod 644 "$OUT/iNeuron-NetSync.exe"
+chmod 644 "$OUT/CaDence.exe"
 
 # 3. a ZIP to hand to someone: the program and a note on the Windows warning
 cp "$HERE/READ_ME_FIRST.txt" "$WORK/READ ME FIRST.txt"
-cp "$OUT/iNeuron-NetSync.exe" "$WORK/iNeuron-NetSync.exe"
-rm -f "$OUT/iNeuron-NetSync-$VERSION-windows.zip"
-( cd "$WORK" && zip -q -X "$OUT/iNeuron-NetSync-$VERSION-windows.zip" "iNeuron-NetSync.exe" "READ ME FIRST.txt" )
-ls -lh "$OUT/iNeuron-NetSync.exe" "$OUT/iNeuron-NetSync-$VERSION-windows.zip" | awk '{print "    " $5 "  " $9 " " $10 " " $11}'
+cp "$OUT/CaDence.exe" "$WORK/CaDence.exe"
+rm -f "$OUT/CaDence-$VERSION-windows.zip"
+( cd "$WORK" && zip -q -X "$OUT/CaDence-$VERSION-windows.zip" "CaDence.exe" "READ ME FIRST.txt" )
+ls -lh "$OUT/CaDence.exe" "$OUT/CaDence-$VERSION-windows.zip" | awk '{print "    " $5 "  " $9 " " $10 " " $11}'
 echo "==> done (not signed, and not yet tried on Windows from this machine)"

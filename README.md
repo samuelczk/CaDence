@@ -1,6 +1,9 @@
-# iNeuron-NetSync
+# CaDence
 
 *Network synchrony in iPSC-derived neurons (iNeurons), from calcium imaging.*
+
+*Ca for calcium, cadence for rhythm. Called iNeuron-NetSync until December 2026; the web
+address still carries that name.*
 
 Turns **calcium-imaging movies** of cultured neurons into **activity and network-synchrony
 numbers**, one Excel workbook per recording.
@@ -32,7 +35,7 @@ programming or GitHub knowledge needed. In short:
 2. **Install:** on Windows, double-click `INSTALL_WINDOWS.bat`; on a Mac, paste one line
    into Terminal (the guide has it; no download needed). No administrator password is
    needed. The installer checks itself at the end.
-3. **Analyse:** double-click **iNeuron-NetSync** on your Desktop, pick your folder of
+3. **Analyse:** double-click **CaDence** on your Desktop, pick your folder of
    movies and the sensor, and press Start. Six example movies are built in to practise on.
 4. **Compare:** say which wells belong to which group, and get a graph per measure.
 

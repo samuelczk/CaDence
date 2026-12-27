@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Set up iNeuron-NetSync</title>
+<title>Set up CaDence</title>
 <style>
 :root { --bg:#f5f6f8; --panel:#fff; --ink:#1c2430; --soft:#5d6878; --faint:#8b95a5; --line:#dfe3ea; --accent:#2f6fde; --on:#fff;
   --good:#14885e; --bad:#c0362c; --badsoft:#fdeae8; color-scheme: light dark; }
@@ -49,15 +49,15 @@ pre { font: 11.5px/1.45 ui-monospace, Menlo, monospace; background: var(--bg); b
     <svg viewBox="0 0 32 32" width="34" height="34"><rect width="32" height="32" rx="8" fill="var(--accent)"/>
       <g fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M9 11 L16 16 L23 10 M16 16 L12 23 M16 16 L23 21"/></g>
       <g fill="#fff"><circle cx="9" cy="11" r="2.4"/><circle cx="23" cy="10" r="2.4"/><circle cx="16" cy="16" r="3"/><circle cx="12" cy="23" r="2.4"/><circle cx="23" cy="21" r="2.4"/></g></svg>
-    iNeuron-NetSync
+    CaDence
   </div>
 
   <div id="welcome">
     <h1>One-time setup</h1>
-    <p>Before its first use, iNeuron-NetSync downloads the tools it works with. You only do this once.</p>
+    <p>Before its first use, CaDence downloads the tools it works with. You only do this once.</p>
     <ul>
       <li><b>About 6 GB to download</b>, usually 20 to 40 minutes. You need an internet connection and 15 GB of free space.</li>
-      <li><b>Everything goes into one folder</b>, called iNeuron-NetSync, in your home folder (plus the firing models in a folder called Cascade). Nothing else on your Mac is changed, and no password is asked.</li>
+      <li><b>Everything goes into one folder</b>, called CaDence, in your home folder (plus the firing models in a folder called Cascade). Nothing else on your Mac is changed, and no password is asked.</li>
       <li><b>It needs a Mac with an Apple chip</b> (M1 or newer).</li>
     </ul>
     <div class="row"><button class="btn" id="go">Set up now</button><button class="btn plain" id="later">Not now</button></div>
@@ -96,7 +96,7 @@ window.setupProgress = (fraction, step, words) => {
   [...$("steps").children].forEach((li, i) => { li.className = i + 1 < step ? "done" : i + 1 === step ? "on" : ""; });
 };
 window.setupLog = (line) => { const o = $("out"); o.textContent += line + "\n"; o.scrollTop = o.scrollHeight; };
-window.setupFinished = () => { $("title").textContent = "Ready"; $("lead").textContent = "Everything is in place and the test passed. Opening iNeuron-NetSync…"; };
+window.setupFinished = () => { $("title").textContent = "Ready"; $("lead").textContent = "Everything is in place and the test passed. Opening CaDence…"; };
 window.setupFailed = (why) => {
   $("title").textContent = "The setup stopped";
   $("lead").textContent = "Nothing is broken: what was already downloaded is kept, and trying again continues from there.";

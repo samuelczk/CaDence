@@ -17,8 +17,8 @@ and the other way round.
 | `mac/main.swift` | The Mac window. First open: runs `install/install_mac.sh` behind a progress bar. Every open: starts `server.py` and shows it. |
 | `mac/setup.html` | The first-open setup page. |
 | `mac/make_icon.swift` | Draws the icon, so no picture file is kept in the repo. |
-| `mac/build_mac.sh` | Builds `dist/iNeuron-NetSync.app` and the `.dmg` people download. |
-| `windows/Launcher.cs` | The Windows program (`iNeuron-NetSync.exe`). First open: runs `install/install_windows.ps1` behind a progress bar. Every open: starts `server.py` and shows it in a window of its own. The pipeline's code travels inside the `.exe`. |
+| `mac/build_mac.sh` | Builds `dist/CaDence.app` and the `.dmg` people download. |
+| `windows/Launcher.cs` | The Windows program (`CaDence.exe`). First open: runs `install/install_windows.ps1` behind a progress bar. Every open: starts `server.py` and shows it in a window of its own. The pipeline's code travels inside the `.exe`. |
 | `windows/build_windows.sh` | Builds the `.exe` and a ZIP to hand out, on a Mac or Linux machine that has Mono. |
 | `windows/build_windows.bat` (+ `.ps1`) | Builds the same `.exe` on Windows, with the C# compiler that is part of Windows. |
 | `windows/icon.ico`, `web/icon.png` | The icon (made from the Mac icon), for the `.exe` and for the window's title bar. |
@@ -55,16 +55,16 @@ statistical test of connections (that one uses random shuffles and is not redone
 bash app/mac/build_mac.sh
 ```
 
-gives `dist/iNeuron-NetSync.app` and `dist/iNeuron-NetSync-<version>-mac.dmg` (`dist/` is
+gives `dist/CaDence.app` and `dist/CaDence-<version>-mac.dmg` (`dist/` is
 git-ignored). Needs only Apple's command-line tools; nothing is downloaded. The first time
-the app is opened it offers the one-time setup (about 6 GB, into `~/iNeuron-NetSync`); a Mac
+the app is opened it offers the one-time setup (about 6 GB, into `~/CaDence`); a Mac
 that already has the one-click install skips the downloads and only runs the self-test.
 
 To work on the screens without building anything, run the server by hand and open the
 address it prints in a browser:
 
 ```bash
-CNP_CONDA_BASE=~/iNeuron-NetSync/conda ~/iNeuron-NetSync/conda/envs/gui/bin/python app/server.py
+CNP_CONDA_BASE=~/CaDence/conda ~/CaDence/conda/envs/gui/bin/python app/server.py
 ```
 
 Tests: `python tests/test_app.py` with the `gui` environment's Python (no data, no network).
@@ -81,7 +81,7 @@ inside the built app. Not checked: real plates, another person's Mac. For Window
 bash app/windows/build_windows.sh
 ```
 
-gives `dist/iNeuron-NetSync.exe` (under 1 MB) and `dist/iNeuron-NetSync-<version>-windows.zip`.
+gives `dist/CaDence.exe` (under 1 MB) and `dist/CaDence-<version>-windows.zip`.
 The `.exe` is plain .NET Framework 4.5 code, which every Windows 10 and 11 already has, so
 a person installs nothing first, and it can be built on a Mac. On Windows itself,
 `app\windows\build_windows.bat` builds it with nothing installed.
@@ -89,7 +89,7 @@ a person installs nothing first, and it can be built on a Mac. On Windows itself
 How it differs from the Mac app:
 
 - **The window is Microsoft Edge in "app" mode** (one page, no address bar or tabs, its own
-  profile folder in the person's private `%LOCALAPPDATA%\iNeuron-NetSync\app_window`, so it
+  profile folder in the person's private `%LOCALAPPDATA%\CaDence\app_window`, so it
   never mixes with their browsing and no other account on the PC can read it).
   Edge is part of Windows 10 and 11; Chrome is used if Edge is missing; with neither, the
   page opens in the usual browser and a small window stays up to close the program.
@@ -140,7 +140,7 @@ On Windows the key is on Edge's command line, and in the history of the window's
 profile, where other programs of the same Windows user could read it; such programs can
 already read that user's files, so this gives nothing away to them. Other accounts on the PC
 cannot: the profile is in the person's private folder, not in the install. (The install
-folder itself, `C:\iNeuron-NetSync`, is like any folder a normal user makes on `C:`: other
+folder itself, `C:\CaDence`, is like any folder a normal user makes on `C:`: other
 accounts on that PC can read and change it. That was already so for the one-click install,
 and it is what lets several people share one install.)
 

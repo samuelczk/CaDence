@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or update) iNeuron-NetSync on a Mac with ONE pasted line, no dragging of files:
+# Install (or update) CaDence on a Mac with ONE pasted line, no dragging of files:
 #
 #   curl -fsSL https://raw.githubusercontent.com/samuelczk/iNeuron-NetSync/main/install/get_mac.sh | bash
 #
@@ -20,9 +20,9 @@ main() {
   TMP_GET="$(mktemp -d "${TMPDIR:-/tmp}/ineuron-netsync.XXXXXX")"
   trap 'rm -rf "$TMP_GET"' EXIT
 
-  echo "Downloading iNeuron-NetSync..."
+  echo "Downloading CaDence..."
   if ! curl -fsSL --retry 3 -o "$TMP_GET/code.zip" "$zip"; then
-    echo "STOPPED: could not download iNeuron-NetSync. Check the internet connection, then paste the line again." >&2
+    echo "STOPPED: could not download CaDence. Check the internet connection, then paste the line again." >&2
     exit 1
   fi
   if ! unzip -q "$TMP_GET/code.zip" -d "$TMP_GET/code"; then

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds the Mac app:  dist/iNeuron-NetSync.app  and  dist/iNeuron-NetSync-<version>-mac.dmg
+# Builds the Mac app:  dist/CaDence.app  and  dist/CaDence-<version>-mac.dmg
 #
-#   bash app/mac/build_mac.sh            # the real app (sets itself up in ~/iNeuron-NetSync)
+#   bash app/mac/build_mac.sh            # the real app (sets itself up in ~/CaDence)
 #   bash app/mac/build_mac.sh --base DIR # a test build that uses DIR instead (no download
 #                                        # if DIR already holds a finished install)
 #   bash app/mac/build_mac.sh --no-dmg   # skip the disk image
@@ -24,10 +24,10 @@ while [ $# -gt 0 ]; do
 done
 VERSION="$(tr -d '[:space:]' < "$REPO/app/VERSION")"
 BUILD="$VERSION.$(date +%Y%m%d%H%M%S)"
-APP="$OUT/iNeuron-NetSync.app"
+APP="$OUT/CaDence.app"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
-echo "==> building iNeuron-NetSync $VERSION (build $BUILD)"
+echo "==> building CaDence $VERSION (build $BUILD)"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/code"
 
 # 1. the program itself: every file git would ship (tracked or new, not ignored), no caches
@@ -47,7 +47,7 @@ done
 iconutil -c icns -o "$APP/Contents/Resources/icon.icns" "$WORK/icon.iconset"
 
 # 3. the window program
-swiftc -O -o "$APP/Contents/MacOS/iNeuron-NetSync" "$HERE/main.swift"
+swiftc -O -o "$APP/Contents/MacOS/CaDence" "$HERE/main.swift"
 
 # 4. Info.plist
 EXTRA=""
@@ -56,10 +56,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>iNeuron-NetSync</string>
-<key>CFBundleDisplayName</key><string>iNeuron-NetSync</string>
-<key>CFBundleIdentifier</key><string>org.ineuron-netsync.app</string>
-<key>CFBundleExecutable</key><string>iNeuron-NetSync</string>
+<key>CFBundleName</key><string>CaDence</string>
+<key>CFBundleDisplayName</key><string>CaDence</string>
+<key>CFBundleIdentifier</key><string>org.cadence-calcium.app</string>
+<key>CFBundleExecutable</key><string>CaDence</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -81,7 +81,7 @@ echo "    app:  $APP  ($(du -sh "$APP" | cut -f1))"
 if [ "$DMG" = 1 ]; then
   STAGE="$WORK/dmg"; mkdir "$STAGE"
   cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
-  IMG="$OUT/iNeuron-NetSync-$VERSION-mac.dmg"; rm -f "$IMG"
-  hdiutil create -quiet -volname "iNeuron-NetSync" -srcfolder "$STAGE" -ov -format UDZO "$IMG"
+  IMG="$OUT/CaDence-$VERSION-mac.dmg"; rm -f "$IMG"
+  hdiutil create -quiet -volname "CaDence" -srcfolder "$STAGE" -ov -format UDZO "$IMG"
   echo "    disk image:  $IMG  ($(du -sh "$IMG" | cut -f1))"
 fi

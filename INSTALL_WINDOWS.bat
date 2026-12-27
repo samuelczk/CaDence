@@ -1,9 +1,9 @@
 @echo off
-title iNeuron-NetSync - installer
-REM Double-click this file to install iNeuron-NetSync on Windows.
+title CaDence - installer
+REM Double-click this file to install CaDence on Windows.
 REM No administrator password is needed. See HOW_TO_INSTALL.md for the full guide.
 echo.
-echo  iNeuron-NetSync - installer
+echo  CaDence - installer
 echo  ====================================
 echo  This window will show the progress. Leave it open until it says
 echo  INSTALLATION COMPLETE (or STOPPED). This can take from 30 minutes to a few hours.

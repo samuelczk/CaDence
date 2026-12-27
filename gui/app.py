@@ -1,4 +1,4 @@
-"""iNeuron-NetSync — GUI.
+"""CaDence — GUI.
 
 A thin Streamlit front-end. It does NOT re-implement any analysis:
 
@@ -13,7 +13,7 @@ A newcomer sees two choices:
 collect what config.json needs, write it, run pipeline/run_pipeline.py, stream its
 log, and show the friendly "Key Numbers") and a comparison of hand-picked workbooks.
 
-With the one-click install (install/), the "iNeuron-NetSync" Desktop launcher
+With the one-click install (install/), the "CaDence" Desktop launcher
 starts this with CNP_CONDA_BASE set, and every stage runs in its own environment
 of that install. Otherwise launch it with gui/run_gui.sh or gui/run_gui.bat.
 """
@@ -32,7 +32,7 @@ import streamlit as st
 
 # ── Paths ──────────────────────────────────────────────────────────────────
 GUI_DIR = Path(__file__).resolve().parent
-REPO_ROOT = GUI_DIR.parent                      # iNeuron-NetSync/
+REPO_ROOT = GUI_DIR.parent                      # CaDence/
 SETTINGS_PATH = GUI_DIR / "settings.local.json"  # remembers how to run (git-ignored)
 
 # Make the `pipeline` package importable (raw_rate reader, run_group comparison).
@@ -81,7 +81,7 @@ def make_config(indicator_idx: int, fps: float, neuropil: float) -> dict:
     """Build the config.json dict for a recording (single source of the schema)."""
     sel = INDICATORS[indicator_idx]
     return {
-        "_comment": "Written by the iNeuron-NetSync GUI.",
+        "_comment": "Written by the CaDence GUI.",
         "indicator": sel["indicator"],
         "native_fps": float(fps),
         "route": sel["route"],
@@ -839,7 +839,7 @@ def r_fps(r: dict) -> str:
 def tif_ui(settings: dict) -> None:
     if installed_base() is None:
         st.warning("This page needs the one-click install (see HOW_TO_INSTALL.md) and must be "
-                   "started from the **iNeuron-NetSync** launcher on the Desktop. "
+                   "started from the **CaDence** launcher on the Desktop. "
                    "Without it, run Suite2p yourself and use the advanced tools below.")
         return
 
@@ -1062,10 +1062,10 @@ def finished_banner(folder: Path) -> None:
 
 
 # ── Page ───────────────────────────────────────────────────────────────────
-st.set_page_config(page_title="iNeuron-NetSync", page_icon="🧠", layout="centered")
+st.set_page_config(page_title="CaDence", page_icon="🧠", layout="centered")
 settings = load_settings()
 
-st.title("🧠 iNeuron-NetSync")
+st.title("🧠 CaDence")
 st.caption("Turns calcium movies of neurons into numbers: how many cells fire, how often, and "
            "how much they fire together.")
 

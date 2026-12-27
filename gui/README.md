@@ -13,7 +13,7 @@ computer. It opens with two choices:
   background, so closing the browser does not stop it, and it collects every workbook
   in `<folder>/RESULTS/`. This mode needs the one-click install
   ([HOW_TO_INSTALL.md](../HOW_TO_INSTALL.md)) and must be opened from its
-  **iNeuron-NetSync** Desktop launcher.
+  **CaDence** Desktop launcher.
   **Use the example movies** makes six small synthetic movies to practise on
   (`tools/make_example_movies.py`).
 - **Compare my groups** — for an analysed folder: name the group of each plate column, row

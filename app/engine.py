@@ -66,7 +66,7 @@ class Problem(Exception):
 def conda_base() -> Path:
     raw = os.environ.get("CNP_CONDA_BASE")
     if not raw or not (Path(raw) / "envs").is_dir():
-        raise Problem("The program's own Python was not found. Open iNeuron-NetSync from its "
+        raise Problem("The program's own Python was not found. Open CaDence from its "
                       "app icon, or run the installer again.")
     return Path(raw)
 
