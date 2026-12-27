@@ -148,6 +148,14 @@ jobs:
           name: windows-app
           if-no-files-found: ignore
           path: ${{ runner.temp }}\shots
+      # The program itself, kept only when every step above passed: a release should carry
+      # the very file that was tried here, not one built somewhere else.
+      - name: Keep the program that passed
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-program
+          if-no-files-found: error
+          path: dist\CaDence.exe
 
   macos:
     runs-on: macos-latest
