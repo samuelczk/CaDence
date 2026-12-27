@@ -37,6 +37,31 @@ indicator, contact us first: the spike-inference model has to match the indicato
 
 ---
 
+## Two ways to get CaDence
+
+**A. The app (new).** One window, no Terminal and no web browser. Download it from
+**<https://github.com/samuelczk/CaDence/releases/latest>**:
+
+- **Mac:** download the `.dmg` file, open it, and drag **CaDence** onto **Applications**.
+  Open CaDence. macOS says it cannot check the app, because it is not signed with an Apple
+  developer account yet: click **Done**, open **System Settings → Privacy & Security**,
+  scroll down, and click **Open Anyway**. Needs macOS 12 or newer.
+- **Windows:** download the `.zip` file, right-click it → **Extract All**, and double-click
+  **CaDence.exe**. If a blue box says "Windows protected your PC", click **More info** →
+  **Run anyway**.
+
+The first time, the app sets itself up behind a progress bar: the same download and the
+same waiting time as in the table above. After that it opens in a few seconds. Then go to
+[Your first analysis](#your-first-analysis).
+
+The app is a first test version (December 2026). If it gives trouble, use way B: both
+give the same results, and the tools are downloaded only once, whichever way you start.
+
+**B. The installer.** The steps below, for [Windows](#windows) and [Mac](#mac). In use the
+longest. The program then opens as a page in your web browser.
+
+---
+
 ## Windows
 
 ### Step W1 — Download the pipeline
@@ -124,7 +149,12 @@ are not touched.
 
 ### Step 1 — Open the program
 
-**Double-click CaDence** on the Desktop.
+*Using the app?* Open **CaDence** (Mac: from Applications; Windows: the Desktop shortcut).
+It has no text window and no web browser: everything is in its own window, under the same
+names as below (**Analyze my movies**, **Use the example movies**, **Compare my groups**).
+The pictures and details in this guide show the browser version.
+
+*Installed with the installer?* **Double-click CaDence** on the Desktop.
 
 - A black (Windows) or white (Mac) text window opens: this is the program's engine room.
   **Keep it open while you work.** Closing it closes the program.
