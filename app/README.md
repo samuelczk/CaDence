@@ -266,8 +266,8 @@ and it is what lets several people share one install.)
   in a Chromium browser pane (light, dark, narrow) and in the Mac app's own window on
   macOS 26, in dark, on four screens (a test build with `--base`, pictures taken with
   `CNP_TEST_PICTURE`). Not yet: the Mac window in light, a Mac older than macOS 26 (the
-  stylesheet avoids `color-mix()` for macOS 12, but nobody has looked), and Windows. It is
-  not part of release 0.2.0.
+  stylesheet avoids `color-mix()` for macOS 12, but nobody has looked), and Windows by
+  hand (GitHub's Windows machine opens it and takes pictures). Released as 0.3.0.
 - **Windows by hand.** The Windows program builds and set itself up on GitHub's Windows
   machine (2026-12-27); nobody has clicked through it on a PC yet. The three tools of
   2026-12-28 were tried on a Mac only.
