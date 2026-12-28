@@ -38,7 +38,8 @@ let toastTimer = 0;
 function toast(msg, bad) {
   const t = $("toast");
   t.textContent = msg; t.className = "toast" + (bad ? " bad" : ""); t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 9000 : 3500);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.add("out"); toastTimer = setTimeout(() => { t.hidden = true; }, 220); }, bad ? 9000 : 3500);
 }
 const oops = (e) => { console.error(e); toast(e instanceof Problem ? e.message : "Something went wrong: " + e.message, true); };
 function tip(text, ev) {
@@ -120,36 +121,122 @@ const S = {
 };
 const PAGES = [["home", "Start", ""], ["analyze", "Analyze my movies", "1"], ["results", "Look at the cells", "2"],
                ["compare", "Compare my groups", "3"]];
-const TOOLS = [["across", "Compare across plates", "⧉"], ["change", "Before and after", "⇄"],
-               ["check", "Check before filming", "◎"], ["settings", "Cell settings", "✎"]];
+const TOOLS = [["across", "Compare across plates"], ["change", "Before and after"],
+               ["check", "Check before filming"], ["settings", "Cell settings"]];
 const FOOT = [["help", "Help"]];
+// The side bar's signs: line drawings, so they stay sharp at any size and take the text's colour.
+const ICONS = {
+  home: "M4 11.2 12 4.5l8 6.7M6.2 9.6V19h4.3v-5h3v5h4.3V9.6",
+  across: "M4 6.5h9.5v9.5H4zM10.5 9.5H20V19h-9.5z",
+  change: "M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19",
+  check: "M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM8.6 12.2l2.4 2.4 4.6-4.9",
+  settings: "M4.5 7.5h7M16 7.5h3.5M4.5 16.5h3.5M12.5 16.5h7M13.8 5.3a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM10.2 14.3a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z",
+  help: "M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM9.7 9.8a2.4 2.4 0 1 1 3.5 2.1c-.8.4-1.2.9-1.2 1.7M12 16.3v.2",
+};
+function svgEl(tag, attrs, ...kids) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
+  el.append(...kids);
+  return el;
+}
+const icon = (name) => h("span", { class: "ico" }, svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svgEl("path", { d: ICONS[name] })));
+// A share drawn as a ring, and a 0-to-1 number drawn as a bar. Both only repeat a number that is written next to them.
+function ring(pct) {
+  const r = 30, around = 2 * Math.PI * r, part = Math.max(0, Math.min(100, pct));
+  return svgEl("svg", { viewBox: "0 0 76 76", class: "ring", "aria-hidden": "true" },
+    svgEl("circle", { cx: 38, cy: 38, r, class: "track" }),
+    part > 0 ? svgEl("circle", { cx: 38, cy: 38, r, class: "fill", "stroke-dasharray": `${around * part / 100} ${around}`, transform: "rotate(-90 38 38)" }) : "");
+}
+function gauge(v, low, high) {
+  return h("div", { class: "gaugewrap", "aria-hidden": "true" },
+    h("div", { class: "gauge" }, h("i", { style: { width: Math.max(0, Math.min(1, v)) * 100 + "%" } })),
+    h("div", { class: "gauge-ends" }, h("span", {}, low), h("span", {}, high)));
+}
+// The grey outline of what is about to appear, with the words that say what the program is doing.
+function skel(kind, words) {
+  const bar = (w, tall) => h("i", { class: "sk", style: { width: w, height: (tall || 11) + "px" } });
+  const lines = (n) => Array.from({ length: n }, (_, i) => bar(["92%", "76%", "85%", "58%", "81%"][i % 5]));
+  const card = (n) => h("div", { class: "card skcard" }, bar("32%", 16), lines(n));
+  const shape = kind === "split" ? h("div", { class: "split" },
+        h("div", { class: "reclist skcard" }, Array.from({ length: 6 }, () => h("div", { class: "skrow" }, bar("38%", 13), bar("82%", 9)))),
+        h("div", {}, card(3), card(5)))
+    : kind === "panel" ? [h("div", { class: "skcard skshot" }, bar("100%", 260)), card(4)]
+    : kind === "lines" ? h("div", { class: "skcard" }, lines(3))
+    : [card(3), card(4)];
+  return h("div", { class: "skel", role: "status", "aria-busy": "true" },
+    h("p", { class: "skwords muted" }, h("span", { class: "spin" }), words), shape);
+}
+function navButton(id, label, num, extra) {
+  // In a narrow window only the sign shows, so the name is also the button's tooltip.
+  return h("button", { class: "navbtn" + (S.page === id ? " on" : ""), title: label, "aria-current": S.page === id ? "page" : null, onclick: () => go(id) },
+    num ? h("span", { class: "num", "aria-hidden": "true" }, num) : icon(id), h("span", { class: "lbl" }, label), extra);
+}
 
+// ── movement ────────────────────────────────────────────────────────────────
+// Every redraw builds the page anew, so movement cannot live in the page's own elements.
+// `born` remembers when each part first appeared: a redraw in the middle of an entrance
+// carries the entrance on where it was instead of starting it again or cutting it off.
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const born = new Map(), IN_MS = 340, IN_STEP = 45, OUT_MS = 110;
+let leaving = 0;
 function go(page) {
   S.page = page; tip(null);
-  render();
-  $("page").parentElement.scrollTop = 0;
-  if (page === "results") loadResults().catch(oops);
-  if (page === "compare") loadCompare().catch(oops);
-  if (page === "settings") loadSettings().catch(oops);
-  if (page === "check") loadCheck().catch(oops);
-  if (page === "across" || page === "change") { S.slides = newSlides(); loadPaired(); }
-  if (page === "compare") S.slides = newSlides();
-  if (page === "home") call("home").then((r) => { S.home = r; S.queue = r.queue || []; if (S.page === "home") render(); }).catch(oops);
-  if (page === "analyze") refreshBusy();
+  const arrive = () => {
+    leaving = 0; born.clear();
+    $("page").classList.remove("leaving");
+    render();
+    $("page").parentElement.scrollTop = 0;
+    if (page === "results") loadResults().catch(oops);
+    if (page === "compare") loadCompare().catch(oops);
+    if (page === "settings") loadSettings().catch(oops);
+    if (page === "check") loadCheck().catch(oops);
+    if (page === "across" || page === "change") { S.slides = newSlides(); loadPaired(); }
+    if (page === "compare") S.slides = newSlides();
+    if (page === "home") call("home").then((r) => { S.home = r; S.queue = r.queue || []; if (S.page === "home") render(); }).catch(oops);
+    if (page === "analyze") refreshBusy();
+  };
+  clearTimeout(leaving); leaving = 0;
+  if (calm() || !$("page").children.length) { arrive(); return; }
+  renderChrome();                                   // the side bar answers at once
+  $("page").classList.add("leaving");               // the old page fades out, then the new one comes
+  leaving = setTimeout(arrive, OUT_MS);
 }
+function entrances(page) {
+  const now = performance.now(), seen = new Set(), count = {};
+  let fresh = 0;
+  for (const el of [...page.children, ...page.querySelectorAll("[data-part]")]) {
+    const kind = el.dataset.part || el.tagName + "." + el.className;
+    count[kind] = (count[kind] || 0) + 1;
+    const key = kind + "#" + count[kind];
+    seen.add(key);
+    if (!born.has(key)) born.set(key, { t: now, i: Math.min(fresh++, 7) });
+    const b = born.get(key), age = now - b.t - b.i * IN_STEP;
+    if (!calm() && age < IN_MS && !el.parentElement.closest(".in")) { el.classList.add("in"); el.style.animationDelay = -age + "ms"; }
+  }
+  for (const key of [...born.keys()]) if (!seen.has(key)) born.delete(key);
+}
+// The side bar's highlight is one piece that slides from the old page to the new one.
+function placePill(jump) {
+  const pill = $("navpill"), on = document.querySelector(".side .navbtn.on");
+  if (!on) { pill.hidden = true; return; }
+  const still = jump || pill.hidden || calm();
+  if (still) pill.style.transition = "none";
+  pill.hidden = false;
+  pill.style.transform = `translateY(${on.offsetTop}px)`;
+  pill.style.height = on.offsetHeight + "px";
+  if (still) { void pill.offsetHeight; pill.style.transition = ""; }
+}
+window.addEventListener("resize", () => placePill(true));
 
 function render() { renderChrome(); renderPage(); }
 function renderChrome() {
   const running = S.status && S.status.state === "running";
-  $("nav").replaceChildren(...PAGES.map(([id, label, num]) =>
-    h("button", { class: "navbtn" + (S.page === id ? " on" : ""), onclick: () => go(id) },
-      num ? h("span", { class: "num" }, num) : h("span", { class: "num" }, "⌂"), label,
+  $("nav").replaceChildren(...PAGES.map(([id, label, num]) => navButton(id, label, num,
       id === "analyze" && running ? h("span", { class: "dot", title: "An analysis is running" }) : null)),
     h("div", { class: "navlabel" }, "Tools"),
-    ...TOOLS.map(([id, label, sign]) => h("button", { class: "navbtn" + (S.page === id ? " on" : ""), onclick: () => go(id) },
-      h("span", { class: "num" }, sign), label)));
-  $("navfoot").replaceChildren(...FOOT.map(([id, label]) =>
-    h("button", { class: "navbtn" + (S.page === id ? " on" : ""), onclick: () => go(id) }, label)));
+    ...TOOLS.map(([id, label]) => navButton(id, label)));
+  $("navfoot").replaceChildren(...FOOT.map(([id, label]) => navButton(id, label)));
+  placePill();
   const f = S.folder;
   $("top").replaceChildren(...(f ? [
     h("div", { class: "where grow" }, h("div", { class: "fname" }, f.name), h("div", { class: "fpath" }, "\u200e" + f.path)),
@@ -160,10 +247,12 @@ function renderChrome() {
 }
 function renderPage() {
   const page = $("page");
+  if (leaving) return;                               // the old page is on its way out; the new one is drawn when it has gone
   page.className = "page" + (S.page === "results" ? " wide" : "");
   const draw = { home: homePage, analyze: analyzePage, results: resultsPage, compare: comparePage,
                  settings: settingsPage, help: helpPage, check: checkPage, across: acrossPage, change: changePage }[S.page];
   page.replaceChildren(...[draw()].flat(9).filter((x) => x != null && x !== false));   // an empty slot must not show as the word "null"
+  entrances(page);
   if (S.page === "results") afterResultsRender();
   if (S.page === "check") drawCheckPlot();
 }
@@ -423,7 +512,7 @@ function analyzePage() {
     h("h2", {}, h("span", { class: "stepn" }, "1"), "Which calcium sensor did you use?"),
     h("p", { class: "muted" }, "It matters: each sensor is read in its own way."),
     h("div", { class: "choices" }, sensors.map((s) =>
-      h("button", { class: "choice" + (S.sensor === s.key ? " on" : ""), title: s.note,
+      h("button", { class: "choice" + (S.sensor === s.key ? " on" : ""), "aria-pressed": String(S.sensor === s.key), title: s.note,
         onclick: () => { S.sensor = s.key; maybeCheck(); } }, h("b", {}, s.name), h("span", {}, s.kind))))));
 
   const profs = (S.home && S.home.profiles) || [];
@@ -617,10 +706,25 @@ function cellColour(c) {
   return FIRED;
 }
 
+// One recording's numbers as tiles of different sizes: the share of cells that fired and how
+// much they fired together get the room, because those are the two a person looks at first.
+function bento(rec) {
+  const plain = (t) => h("div", { class: "tile" }, h("b", {}, short(t.value) || "–"), h("span", {}, t.label));
+  const clump = h("div", { class: "tile", id: "clumptile" });
+  if (rec.tiles.length !== 5) return h("div", { class: "tiles" }, rec.tiles.map(plain), clump);
+  const [cells, fired, rate, sync, bursts] = rec.tiles;
+  const share = parseFloat(fired.value), together = parseFloat(sync.value);
+  return h("div", { class: "bento" },
+    h("div", { class: "tile feature" }, isFinite(share) ? ring(share) : null,
+      h("div", {}, h("b", {}, short(fired.value) || "–"), h("span", {}, fired.label))),
+    h("div", { class: "tile wide" }, h("div", {}, h("b", {}, short(sync.value) || "–"), h("span", {}, sync.label)),
+      isFinite(together) ? gauge(together, "each cell on its own", "all together") : null),
+    plain(cells), plain(rate), plain(bursts), clump);
+}
 function resultsPage() {
   const R = S.res;
   if (!S.folder) return needFolder("Choose a folder you have analyzed, or try the example movies.");
-  if (!R.list) return h("div", { class: "empty" }, h("span", { class: "spin" }), "Reading the results…");
+  if (!R.list) return skel("split", "Reading the results…");
   if (!R.list.length) return h("div", { class: "card empty" }, h("h2", {}, "Nothing to look at yet"),
     h("p", {}, "This folder has not been analyzed. Do that first."),
     h("button", { class: "btn primary", onclick: () => go("analyze") }, "Analyze my movies"));
@@ -634,18 +738,16 @@ function resultsPage() {
       h("b", {}, r.id, r.warnings && r.warnings.length ? h("i", { class: "flag", title: r.warnings.join("\n") }, "!") : null),
       h("span", {}, r.analyzed ? `${r.tiles[0].value} cells · ${r.tiles[1].value} fired · together ${short(r.tiles[3].value)}`
         : (r.note || "cells found, activity not measured yet")))));
-  if (plate) return h("div", { class: "split" }, list, plateOverview());
+  if (plate) return h("div", { class: "split" }, list, h("div", { "data-part": "plate" }, plateOverview()));
   const d = R.data;
-  const right = h("div", {});
+  const right = h("div", { "data-part": "rec " + (R.rec || "") });
   right.append(h("div", { class: "row", style: { marginBottom: "12px" } },
     h("h1", { class: "grow", style: { margin: 0, whiteSpace: "nowrap", minWidth: "max-content" } }, R.rec || ""),
     d && d.workbook ? h("button", { class: "btn", onclick: () => call("open", { path: d.workbook }).catch(oops) }, "Open its Excel workbook") : null,
     h("button", { class: "btn", onclick: () => call("open", { path: S.folder.path + "/RESULTS" }).catch(oops) }, "Open RESULTS"),
     h("button", { class: "btn primary", onclick: () => go("compare") }, "Next: compare")));
-  if (rec && rec.analyzed) right.append(h("div", { class: "tiles" }, rec.tiles.map((t) =>
-    h("div", { class: "tile" }, h("b", {}, short(t.value) || "–"), h("span", {}, t.label))),
-    h("div", { class: "tile", id: "clumptile" })));
-  if (!d) { right.append(h("div", { class: "empty" }, h("span", { class: "spin" }), "Opening the recording…")); return h("div", { class: "split" }, list, right); }
+  if (rec && rec.analyzed) right.append(bento(rec));
+  if (!d) { right.append(skel("panel", "Opening the recording…")); return h("div", { class: "split" }, list, right); }
   if (!d.analyzed) right.append(h("div", { class: "note warn" }, "The cells of this movie were found, but its activity has not been measured yet. Go to ",
     h("b", {}, "Analyze my movies"), " and press Start to finish it."));
   const cautions = [...((rec && rec.warnings) || []), ...((R.fire && R.fire.warnings) || [])];
@@ -1090,7 +1192,7 @@ function plateOverview() {
       h("td", { style: { width: "30%" } }, g.recs.map((id, i) => [i ? ", " : "", h("button", { class: "btn link", onclick: () => loadRecording(id) }, id)])),
       h("td", { class: "muted" }, g.recs.length > 1 ? g.text.replace(/^This movie is/, "These movies are").replace(/^No cell fired in this movie/, "No cell fired in these movies").replace(/of this movie out\.$/, "of these movies out.") : g.text))))));
   right.append(h("div", { class: "card" }, h("h2", {}, "Every recording"),
-    h("div", { style: { overflowX: "auto" } }, h("table", { class: "t" }, h("tr", {}, h("th", {}, "Recording"), labels.map((l) => h("th", { class: "num" }, l)), clumped ? h("th", { class: "num" }, "Cells in clumps") : null),
+    h("div", { style: { overflowX: "auto" } }, h("table", { class: "t aligned" }, h("tr", {}, h("th", {}, "Recording"), labels.map((l) => h("th", { class: "num" }, l)), clumped ? h("th", { class: "num" }, "Cells in clumps") : null),
       R.list.map((r) => h("tr", { class: "click", onclick: () => loadRecording(r.id) }, h("td", {}, h("b", {}, r.id)),
         r.analyzed ? r.tiles.map((t) => h("td", { class: "num" }, short(String(t.value)) || "–"))
           : h("td", { colspan: labels.length, class: "muted" }, r.note || "cells found, activity not measured yet"),
@@ -1422,7 +1524,7 @@ function comparePage() {
   if (!S.folder) return needFolder("Choose a folder you have analyzed, or try the example movies.");
   if (C.error) return h("div", { class: "card empty" }, h("h2", {}, "Nothing to compare yet"), h("p", {}, C.error),
     h("button", { class: "btn primary", onclick: () => go("analyze") }, "Analyze my movies"));
-  if (!info) return h("div", { class: "empty" }, h("span", { class: "spin" }), "Reading the results…");
+  if (!info) return skel("cards", "Reading the results…");
   const col = (i) => info.colours[i % info.colours.length];
   const wells = info.kind === "wells", unit = wells ? "well" : "recording";
   const L = C.layers[C.layer];
@@ -1435,7 +1537,7 @@ function comparePage() {
 
   // 1. the plate map
   const tabs = h("div", { class: "tabs" },
-    C.layers.map((l, k) => h("button", { class: "tab" + (k === C.layer ? " on" : ""), onclick: () => { C.layer = k; C.active = 0; C.adding = false; render(); } },
+    C.layers.map((l, k) => h("button", { class: "tab" + (k === C.layer ? " on" : ""), "aria-pressed": String(k === C.layer), onclick: () => { C.layer = k; C.active = 0; C.adding = false; render(); } },
       layerName(k), h("span", { class: "count" }, String(l.groups.filter((g) => g.units.length).length || "")))),
     C.layers.length < info.max_layers ? h("button", { class: "tab add" + (C.adding ? " on" : ""), title: "Describe the wells in one more way, for example by coating",
       onclick: () => { C.adding = !C.adding; render(); } }, "+ Add a label") : null);
@@ -1456,7 +1558,7 @@ function comparePage() {
         onfocus: () => { if (C.active !== i) { C.active = i; document.querySelectorAll(".group").forEach((el, k) => el.classList.toggle("on", k === i)); } },
         oninput: (e) => { g.name = e.target.value; mapChanged(false); syncNames(i); } }),
       h("span", { class: "faint" }, String(g.units.length)),
-      L.groups.length > 2 ? h("button", { class: "x", title: "Remove this group", onclick: (e) => { e.stopPropagation(); L.groups.splice(i, 1); if (C.active !== "out") C.active = Math.min(C.active, L.groups.length - 1); mapChanged(); } }, "×") : null)),
+      L.groups.length > 2 ? h("button", { class: "x", title: "Remove this group", "aria-label": "Remove this group", onclick: (e) => { e.stopPropagation(); L.groups.splice(i, 1); if (C.active !== "out") C.active = Math.min(C.active, L.groups.length - 1); mapChanged(); } }, "×") : null)),
     L.groups.length < 4 ? h("button", { class: "btn link", style: { textAlign: "left" }, onclick: () => { L.groups.push({ name: "", units: [] }); C.active = L.groups.length - 1; render(); } }, "+ Add a group") : null,
     h("div", { class: "row", style: { gap: "14px", marginTop: "2px" } },
       L.groups.some((g) => g.units.length) ? h("button", { class: "btn link", onclick: () => { for (const g of L.groups) g.units = []; mapChanged(); } }, "Empty this label") : null,
@@ -1677,7 +1779,7 @@ function acrossPage() {
   const P = S.pair;
   const out = [h("h1", {}, "Compare across plates"),
     h("p", { class: "sub" }, "The same groups on several plates. Each plate counts once, so a difference only stands if it shows up plate after plate.")];
-  if (!P.info) return [...out, h("div", { class: "card" }, h("p", { class: "muted" }, h("span", { class: "spin" }), "Looking for analyzed plates…"))];
+  if (!P.info) return [...out, skel("cards", "Looking for analyzed plates…")];
   const folders = P.info.folders;
   const pick = h("div", { class: "card" }, h("h2", {}, h("span", { class: "stepn" }, "1"), "Which plates?"),
     h("p", { class: "muted" }, "Plates that were analyzed on this computer and have a plate map. Repeats should be separate batches of cells: plates made from one batch share whatever was particular about that batch."));
@@ -1768,7 +1870,7 @@ function changePage() {
   const P = S.pair;
   const out = [h("h1", {}, "Before and after"),
     h("p", { class: "sub" }, "The same wells filmed two or more times: before and after a drug or a medium change, or day after day. Each well is compared with itself.")];
-  if (!P.info) return [...out, h("div", { class: "card" }, h("p", { class: "muted" }, h("span", { class: "spin" }), "Looking for analyzed folders…"))];
+  if (!P.info) return [...out, skel("cards", "Looking for analyzed folders…")];
   const folders = P.info.folders, pts = P.points, two = pts.length === 2;
   const taken = (k) => pts.filter((q, j) => j !== k && q.path).map((q) => q.path);
   const nameOf = (k) => two ? ["Before", "After"][k] : `Time ${k + 1}`;
@@ -1781,7 +1883,7 @@ function changePage() {
       h("select", { class: "grow", onchange: (e) => { q.path = e.target.value || null; P.cres = null; render(); } },
         h("option", { value: "", selected: !q.path }, "Choose a folder…"),
         folders.map((f) => h("option", { value: f.path, selected: f.path === q.path, disabled: taken(k).includes(f.path) }, f.name + (f.where ? `   (in ${f.where.split(/[\\/]/).pop()})` : "")))),
-      pts.length > 2 ? h("button", { class: "x", title: "Remove this time point", onclick: () => { pts.splice(k, 1); P.cres = null; render(); } }, "×") : null))),
+      pts.length > 2 ? h("button", { class: "x", title: "Remove this time point", "aria-label": "Remove this time point", onclick: () => { pts.splice(k, 1); P.cres = null; render(); } }, "×") : null))),
     h("div", { class: "row", style: { marginTop: "10px" } },
       pts.length < 8 ? h("button", { class: "btn", onclick: () => { pts.push({ path: null, label: "" }); P.cres = null; render(); } }, "Add a later time point") : null,
       h("button", { class: "btn", onclick: addPairFolder }, "Add another analyzed folder…")));
@@ -1891,7 +1993,7 @@ function slidePanel() {
     h("h2", { class: "grow" }, "Graphs for slides and papers"),
     h("button", { class: "btn link", onclick: () => { S.slides = newSlides(); render(); } }, "Close")),
     h("p", { class: "muted" }, "The graphs drawn again at slide size (16:9, 1920 × 1080) with text large enough to read from the back of a room. They show exactly the numbers of this comparison."));
-  if (!L.list) { card.append(h("p", { class: "muted" }, h("span", { class: "spin" }), "Reading the graphs…")); return card; }
+  if (!L.list) { card.append(skel("lines", "Reading the graphs…")); return card; }
   const set = (ns) => { L.picks = new Set(ns); L.res = null; render(); };
   card.append(h("div", { class: "row", style: { marginBottom: "8px" } }, h("b", {}, `${L.picks.size} of ${L.list.graphs.length} graphs chosen`),
     h("button", { class: "btn link", onclick: () => set(L.list.graphs.filter((g) => g.headline).map((g) => g.n)) }, "The main ones"),
@@ -1903,7 +2005,7 @@ function slidePanel() {
   const pages = Math.ceil(L.picks.size / L.per);
   card.append(h("div", { class: "row", style: { marginTop: "12px", flexWrap: "wrap" } },
     h("span", {}, "Graphs on one slide"),
-    h("div", { class: "seg" }, [1, 2, 3].map((n) => h("button", { class: L.per === n ? "on" : "", onclick: () => { L.per = n; L.res = null; render(); } }, String(n)))),
+    h("div", { class: "seg" }, [1, 2, 3].map((n) => h("button", { class: L.per === n ? "on" : "", "aria-pressed": String(L.per === n), onclick: () => { L.per = n; L.res = null; render(); } }, String(n)))),
     h("label", { class: "check", style: { margin: "0 0 0 10px" } }, h("input", { type: "checkbox", checked: L.clear, onchange: (e) => { L.clear = e.target.checked; L.res = null; render(); } }),
       h("span", {}, "No white background ", h("span", { class: "faint" }, "(for a slide with its own light background)")))),
     h("label", { class: "field" }, "A line of text across the top of every slide", h("span", { class: "hint" }, "Optional. Leave empty for the graphs alone."),

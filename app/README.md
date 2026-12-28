@@ -141,6 +141,29 @@ Cautions state facts already in the results; none of them changes a number. The 
 between cells show the pair scores above a chosen level. They are not the workbook's
 statistical test of connections (that one uses random shuffles and is not redone here).
 
+## How the screens look and move
+
+The look lives in `web/app.css`; the rules of the house are at its top. In short:
+
+- **Readable first.** Text is at least 4.5:1 against what it sits on, in light and in dark.
+  Everything that can be clicked shows where the keyboard is. A colour never carries a
+  meaning alone: notes have a sign, a chosen card has a tick.
+- **Frosted bars.** The side bar is a floating frosted panel and the top bar is frosted
+  with the page scrolling under it (the look of macOS 26, kept subtle). A computer set to
+  show less see-through, or a browser that cannot frost, gets solid bars.
+- **Movement with a reason.** A page change fades the old page out and lets the new one
+  rise in; the side bar's highlight is one piece that slides (`go`, `entrances`, `placePill`
+  in `web/app.js`). Every redraw builds the page anew, so `born` remembers when each part
+  first appeared and a redraw in the middle of an entrance carries it on. It is done by hand
+  and not with the browser's View Transitions, which the Mac window lacks on macOS 12 to 14.
+  A computer set to reduce motion gets none.
+- **Tiles of different sizes** for one recording's numbers (`bento`), with a ring for the
+  share of cells that fired and a bar for togetherness. Both only repeat a number that is
+  written next to them.
+- **Skeletons** (`skel`): the grey outline of what is about to appear, with the words that
+  say what the program is doing still above it.
+- **A narrow window** (under 880 px) folds the side bar to its signs.
+
 ## Build and try (Mac)
 
 ```bash
@@ -239,6 +262,9 @@ and it is what lets several people share one install.)
 
 ## Not done yet
 
+- **The new look in the real windows.** The look and movement of 2026-12-28 were checked
+  in a Chromium browser pane (light, dark, narrow). Not yet in the packaged Mac app's own
+  window, and not on Windows. It is not part of release 0.2.0.
 - **Windows by hand.** The Windows program builds and set itself up on GitHub's Windows
   machine (2026-12-27); nobody has clicked through it on a PC yet. The three tools of
   2026-12-28 were tried on a Mac only.

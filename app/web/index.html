@@ -19,9 +19,10 @@
         <g fill="#fff"><circle cx="9" cy="11" r="2.4"/><circle cx="23" cy="10" r="2.4"/>
           <circle cx="16" cy="16" r="3"/><circle cx="12" cy="23" r="2.4"/><circle cx="23" cy="21" r="2.4"/></g>
       </svg>
-      <span>CaDence</span>
+      <span><b>Ca</b>Dence</span>
     </div>
-    <nav id="nav"></nav>
+    <div class="navpill" id="navpill" hidden></div>
+    <nav id="nav" aria-label="Pages"></nav>
     <div class="side-foot" id="navfoot"></div>
   </aside>
   <main>
@@ -29,8 +30,8 @@
     <div class="scroll"><section id="page" class="page"></section></div>
   </main>
 </div>
-<div id="toast" class="toast" hidden></div>
-<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
 <script src="/web/app.js"></script>
 </body>
 </html>
