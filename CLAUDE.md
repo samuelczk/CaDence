@@ -13,7 +13,7 @@ builds four pinned conda envs (suite2p, cascade, analysis, gui) in a private Min
 the GUI's **Analyze my movies** page runs all three stages over a folder of TIFs via
 `tools/analyze_folder.py`; **Compare my groups** runs `tools/compare_plate.py`. The Suite2p
 modes sit behind "Show advanced tools". `docs/index.html` is the simple web page for
-newcomers (GitHub Pages from `/docs`; its pictures are real screenshots of the example). User guide: `HOW_TO_INSTALL.md` (plain language — keep it that
+newcomers (GitHub Pages from `/docs`, live at samuelczk.github.io/CaDence; redesigned 2026-12-28 to lead with the app and match its look: one file, no libraries; `docs/img/app_*.webp` are real screenshots of the 0.3.0 Mac app on the example plate, light and dark, so retake them when the screens change; the four older `docs/img/[1-4]_*.png` are no longer used). User guide: `HOW_TO_INSTALL.md` (plain language — keep it that
 way). Docker (stages 2–3 only) is a secondary path. Public repo. The full *scientific*
 context lives in the parent project's `CLAUDE.md`, not here.
 
@@ -69,7 +69,12 @@ context lives in the parent project's `CLAUDE.md`, not here.
   `self_test.py`; the app pip-installs it on demand into an older install.
   **Version 0.3.0 (2026-12-28):** the same program with a designed look (`app/web/` only:
   movement, frosted bars, bento tiles, skeletons; no `color-mix()` because the Mac window on
-  macOS 12 lacks it). Notes: `app/README.md`, "How the screens look and move". The first-open setup
+  macOS 12 lacks it). Notes: `app/README.md`, "How the screens look and move".
+  **After 0.3.0 (branch `app-methods-warnings-planning`, not released):** hints on wells
+  that stand out from their own plate (`app/wellcheck.py`; marks NOT yet tried on real
+  plates), a methods text written from the result files (`app/methods_text.py`: keep its
+  sentences in step with the science code), and "How many plates?" (`app/plan.py`, power of
+  the same t-tests the app runs). All three only read results; none changes a number. The first-open setup
   was run for real on 2026-12-27 (self-test passed). `tests/test_app.py` (gui env).
   **Windows:** `app/windows/Launcher.cs` (C# 5, plain ASCII, .NET Framework 4.5 = nothing to
   install) runs `install/install_windows.ps1` hidden with `CNP_APP=1` behind a progress bar
