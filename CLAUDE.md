@@ -66,7 +66,10 @@ context lives in the parent project's `CLAUDE.md`, not here.
   time points (`engine.series`; test = first against last), and `figures.py` also writes
   PDF/SVG and a PowerPoint file. That last one added **python-pptx==1.0.2 to the analysis
   env**: pinned in both installers (which also top up an env built earlier) and in
-  `self_test.py`; the app pip-installs it on demand into an older install. The first-open setup
+  `self_test.py`; the app pip-installs it on demand into an older install.
+  **Version 0.3.0 (2026-12-28):** the same program with a designed look (`app/web/` only:
+  movement, frosted bars, bento tiles, skeletons; no `color-mix()` because the Mac window on
+  macOS 12 lacks it). Notes: `app/README.md`, "How the screens look and move". The first-open setup
   was run for real on 2026-12-27 (self-test passed). `tests/test_app.py` (gui env).
   **Windows:** `app/windows/Launcher.cs` (C# 5, plain ASCII, .NET Framework 4.5 = nothing to
   install) runs `install/install_windows.ps1` hidden with `CNP_APP=1` behind a progress bar
