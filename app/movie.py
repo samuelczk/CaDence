@@ -158,10 +158,14 @@ def build(plane0: Path, progress=None) -> Path:
         group += 1
     n_out = n // group
 
-    yoff = np.asarray(ops.get("yoff", np.zeros(n)), int)[:n]
-    xoff = np.asarray(ops.get("xoff", np.zeros(n)), int)[:n]
-    moved = len(yoff) == n and len(xoff) == n and (np.abs(yoff).max() + np.abs(xoff).max()) >= 1
-    sign = _shift_sign(paths, ops, yoff, xoff) if moved else 0
+    # A recording whose start was left out (tools/trim_start.py): its traces begin `skip`
+    # frames into the movie files, so the movie has to begin there too.
+    skip = int(ops.get("trimmed_start_frames", 0) or 0)
+    yall = np.asarray(ops.get("yoff", np.zeros(n + skip)), int)
+    xall = np.asarray(ops.get("xoff", np.zeros(n + skip)), int)
+    moved = len(yall) >= n + skip and len(xall) >= n + skip and (np.abs(yall).max() + np.abs(xall).max()) >= 1
+    sign = _shift_sign(paths, ops, yall, xall) if moved else 0
+    yoff, xoff = yall[skip:skip + n], xall[skip:skip + n]
 
     # Suite2p halves 16-bit camera values when it reads a .tif, so its average picture can
     # be half as bright as the file. Find out which from the first frame.
@@ -181,7 +185,9 @@ def build(plane0: Path, progress=None) -> Path:
 
     blobs, sizes = [], []
     acc, k, done = None, 0, 0
-    for i, fr in enumerate(_frames(paths)):
+    for i, fr in enumerate(_frames(paths), -skip):
+        if i < 0:
+            continue
         if i >= n_out * group:
             break
         if fr.shape != (ly, lx):

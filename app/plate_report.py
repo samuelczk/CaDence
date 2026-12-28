@@ -160,6 +160,10 @@ def build(folder: Path, recs: list, info: dict, choices: dict, version: str, clu
     lm = layer_maps(info)
     if lm:
         p += ["<h2>What is in each well</h2>" if info.get("kind") == "wells" else "<h2>The groups</h2>", lm]
+    left_out = info.get("excluded") or {}
+    if left_out:
+        p.append("<p class='sub'><b>Left out of every comparison on purpose:</b> " + "; ".join(
+            f"{e(u)} ({e(why or 'no reason given')})" for u, why in sorted(left_out.items())) + ".</p>")
 
     res = info.get("result")
     has_groups = any(lay.get("groups") for lay in info.get("layers") or [])

@@ -45,6 +45,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import detection_profiles  # noqa: E402
+import trim_start  # noqa: E402
 from batch_suite2p import previous_detection, same_detection, wanted_detection  # noqa: E402
 
 # What the user picks -> what config.json needs. Mirrors gui/app.py INDICATORS and
@@ -237,6 +238,11 @@ def main() -> int:
     ap.add_argument("--fps", type=float, default=None,
                     help="Frame rate for ALL recordings. Only for TIFs that carry no "
                          "timestamps (stage 1 will tell you if so).")
+    ap.add_argument("--skip-start", type=float, default=0.0, metavar="SECONDS",
+                    help="Leave out the first SECONDS of every movie (for pictures that fade "
+                         "fast at the start and fake a burst at 0 s). Cells are still found "
+                         "on the whole movie. The results go into a folder of their own "
+                         "inside this one, so results of the whole movies are not replaced.")
     ap.add_argument("--profile", default=None,
                     help="Cell-detection profile: its name, or a profile .json file. "
                          f"Default: '{detection_profiles.DEFAULT_NAME}'.")
@@ -257,9 +263,22 @@ def main() -> int:
     os.environ["PYTHONIOENCODING"] = "utf-8"
     choice = INDICATORS[args.indicator]
 
+    skip = float(args.skip_start or 0)
+    if skip:
+        try:
+            skip = trim_start.check_seconds(skip)
+        except trim_start.TrimProblem as e:
+            sys.exit(str(e))
+        if trim_start.trimmed_seconds(folder) is not None:
+            sys.exit("The movies in this folder already have their start left out. "
+                     "Open the folder they came from to leave out a different length.")
     results_dir = folder / "RESULTS"
+    # With --skip-start the workbooks belong to the copies, not to the whole movies.
+    out_folder = trim_start.folder_for(folder, skip) if skip else folder
+    out_dir = out_folder / "RESULTS"
     if not args.dry_run:
         results_dir.mkdir(exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
         log_path = results_dir / f"run_log_{stamp}.txt"
         sys.stdout = Tee(log_path)
@@ -268,6 +287,9 @@ def main() -> int:
     print(f"Folder    : {folder}")
     print(f"Indicator : {choice['indicator']}  (route {choice['route']})")
     print(f"Detection : {profile['name']} - {detection_profiles.describe(profile)}")
+    if skip:
+        print(f"Start     : the first {skip:g} s of every movie are left out; "
+              f"results go to {out_folder}")
     print(f"Started   : {datetime.now():%Y-%m-%d %H:%M}\n")
 
     # ── Stage 1: Suite2p (skips finished recordings itself) ──
@@ -330,8 +352,20 @@ def main() -> int:
             print(f"!! {why}", flush=True)
             summary.append((rid, "FAILED: cells not chosen (stage 1b)", time.time() - t0))
             continue
-        stale = is_stale(xlsx, plane0)
-        if stale:
+        made_anew = False
+        if skip:
+            try:
+                made_anew, what = trim_start.make(plane0, out_folder / rid, skip)
+            except trim_start.TrimProblem as e:
+                print(f"!! {e}", flush=True)
+                summary.append((rid, "FAILED: start not left out", time.time() - t0))
+                continue
+            print(f"-- {what}", flush=True)
+            rec = out_folder / rid
+            plane0 = rec / "suite2p" / "plane0"
+            xlsx = plane0 / f"{rid}_metrics.xlsx"
+        stale = is_stale(xlsx, plane0) or made_anew
+        if stale and not made_anew:
             print("-- the cell list changed since this recording was analysed: "
                   "redoing stages 2-3", flush=True)
         if xlsx.is_file() and not args.force and not stale:
@@ -341,7 +375,7 @@ def main() -> int:
             # Copies from an earlier run must not outlive this one.
             for old in (f"{rid}_metrics.xlsx", f"{rid}_metrics_baseline_qc.png",
                         f"{rid}_detection_settings.json", f"{rid}_cell_rule.json"):
-                (results_dir / old).unlink(missing_ok=True)
+                (out_dir / old).unlink(missing_ok=True)
             fps = read_fps(plane0)
             if not fps:
                 summary.append((rid, "FAILED: no frame rate in ops.npy", 0))
@@ -367,12 +401,12 @@ def main() -> int:
             status = "ok" if rc == 0 and xlsx.is_file() else f"FAILED (exit {rc})"
 
         if status.startswith("ok"):
-            shutil.copy2(xlsx, results_dir / xlsx.name)
+            shutil.copy2(xlsx, out_dir / xlsx.name)
             for png in plane0.glob("*baseline_qc.png"):
-                shutil.copy2(png, results_dir / png.name)
+                shutil.copy2(png, out_dir / png.name)
             for rec_file in ("detection_settings.json", "cell_rule.json"):
                 if (plane0 / rec_file).is_file():
-                    shutil.copy2(plane0 / rec_file, results_dir / f"{rid}_{rec_file}")
+                    shutil.copy2(plane0 / rec_file, out_dir / f"{rid}_{rec_file}")
         summary.append((rid, status, time.time() - t0))
 
     # ── Summary ──
@@ -383,7 +417,7 @@ def main() -> int:
         print(f"  {rid:<14} {status:<34} {secs:6.0f}s")
     n_ok = sum(s.startswith("ok") for _, s, _ in summary)
     print(f"\n{n_ok}/{len(summary)} recordings analysed.")
-    print(f"Workbooks are collected in: {results_dir}")
+    print(f"Workbooks are collected in: {out_dir}")
     print(f"Full log: {log_path}", flush=True)
     if rc1 != 0 or n_ok != len(summary):
         return 1

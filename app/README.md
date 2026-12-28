@@ -40,12 +40,56 @@ environment. It is the lab's `tools/clumping.py` with the same settings: on ten 
 both gave identical masks and numbers (2026-12-28). A change of the settings there has to be
 copied here, with `VERSION` raised so kept results are measured again.
 
+Three more tools came on 2026-12-28, all repo-native (the lab has no copy to keep in step):
+
+- `tools/trim_start.py` + `tools/analyze_folder.py --skip-start SECONDS`: **leave out the
+  first seconds of every movie**. Cells are found on the whole movie as always; then a copy
+  of each recording with its traces cut is made in `<folder>/<folder name> (first N s left
+  out)/<recording>/suite2p/plane0/` (marker `TRIMMED_START.json`), and stages 2-3 run on the
+  copy. The whole-movie results are not touched. The copies open in the app as a folder of
+  their own, which starts with the whole movies' plate map. A copy is rebuilt when its
+  recording's cell list or traces changed; a folder without the marker is never deleted.
+  `app/movie.py` starts the small movie at the same frame (`ops["trimmed_start_frames"]`).
+- `tools/paired_compare.py` (analysis environment): comparisons where every sample has a
+  partner. **Plates**: the same groups on several plates, one number per plate and group
+  (the mean of that group's wells), paired t-test across plates (3 or more). **Change**: the
+  same wells in two folders, after minus before per well, a paired t-test per group and a
+  Welch test between two groups' changes. With **more than two folders** (a series of time
+  points, up to 8) every time point is drawn and listed on a "Per time point" sheet, and
+  the tests compare the first time point with the last. It reads the per-well numbers exactly as
+  `compare_plate.py` does (it imports `pool_well` and friends; checked: 25 rows, 0
+  differences against a comparison workbook) plus the clumping numbers. A difference that is
+  the same in every pair is reported, not tested. Writes a workbook, `graphs/` and
+  `figures.json`.
+- `tools/figures.py` (analysis environment): a graph as data (`dots` or `paired`), drawn
+  small for the screens and at **1920 x 1080 for slides** (1 to 3 per slide, optional
+  heading, white or see-through). `from_workbook()` rebuilds a plate comparison's graphs
+  from its "Key Numbers" sheet with the same Welch test, so slide pictures need no rerun.
+  On slides the names of the lines go in one row under the graphs. `--pptx` also writes a
+  **PowerPoint file** of the slides (python-pptx, pinned in both installers and
+  `install/self_test.py`): the picture fills each slide, the heading is a text box that can
+  be edited, and the slide's notes say what each graph tested. `--paper FOLDER` saves each
+  graph on its own as **PDF and SVG** with text kept as text. Names under a graph shrink,
+  then slant, so many time points never overlap.
+- **A well left out on purpose** is kept in the plate map file under `excluded`
+  (`{well: reason}`). It stays in its group, but `engine.compare`, "Compare across plates"
+  and "Before and after" drop it before any number is made, and every workbook's Notes sheet
+  names it with its reason. `tools/compare_plate.py` itself is not changed.
+- `engine.suggest_skip` / `engine.fade_end`: **how many seconds to leave out**, read from
+  the firing times of the results already there. A movie counts as starting with a burst by
+  the same rule as the caution on the plate view (first 30 s at twice the later rate, at
+  least 20 firings, movie at least 90 s long); the burst ends at the second by which 90% of
+  the firings above the usual rate have happened. The suggestion covers nearly all the
+  affected movies, plus a margin, rounded up to 5 s, at most 60.
+
 ## What the screens do
 
 - **Analyze my movies**: check a folder, start, stop, continue; progress per movie with the
   time left; a waiting list when another folder is already running; the Mac is kept awake
   (`caffeinate`) until a run ends; drag a folder onto the window to open it; the Dock icon
-  bounces and a sound plays when a run ends.
+  bounces and a sound plays when a run ends. Under "More options": **leave out the first
+  seconds of every movie** (for movies that fade fast at the start); the check says what
+  will happen per movie, and the run ends with a button that opens the folder of copies.
 - **Look at the cells**: the whole plate at a glance (coloured by any key number, one small
   square per filmed place of a well); per recording, the outlines on the picture, a cell's
   trace, all cells at once, the movie playing under the outlines, lines between cells that
@@ -64,6 +108,27 @@ copied here, with `VERSION` raised so kept results are measured again.
   `RESULTS/<folder>_plate_comparison.xlsx` as before; every other comparison gets its own
   folder under `RESULTS/comparisons/`, so none replaces another. Each comparison also gets
   the clumping rows and a "Compared by / Plate map / Plate" block in the workbook's Notes.
+  **Leave out**: a tool under the groups marks a well that went wrong (out of focus, no
+  cells, a bubble) with a reason; it is struck through on the map, greyed on the plate view,
+  and named on the report and in the workbooks.
+  **Slides and figures**: tick graphs of a comparison and save them at slide size into a
+  `slides` folder next to its workbook, with a PowerPoint file of them if wanted, and as
+  PDF and SVG into `figures for papers`.
+- **Compare across plates** (under Tools): tick analyzed plates that have a plate map, pick
+  the label (and optionally "only wells where ..."), and get one line per plate on every
+  graph, a sentence such as "KCNT1 is lower than WT on all 3 plates", every measure in a
+  table, a workbook and slide pictures. It warns when plates differ in magnification, in
+  detection settings or in how much of the start was left out, and when two plates have the
+  same batch written in their plate details. Results are kept in
+  `<install>/Across plates/`.
+- **Analyze my movies**, under "More options": next to the box for leaving out the first
+  seconds, **Suggest a number** looks at when the cells fired and proposes one.
+- **Before and after** (under Tools): two or more analyzed folders of the same wells, in
+  order of time, each with a short name of its own (Before, After, Day 21, ...), matched by
+  well name; all wells together or each group of a label on its own (with a test of whether
+  the groups changed differently). Results are kept in the last folder under
+  `RESULTS/before and after/`. The page says that time alone changes a culture and that
+  cells are found afresh in each movie, so the numbers are per well, not per cell.
 - **Check before filming** (under Tools): one picture or a few seconds of movie of a well
   -> the share of its cells in clumps, the clumps marked on the picture, and a plot of that
   number against the recordings already analyzed at the same magnification (their share of
@@ -174,9 +239,27 @@ and it is what lets several people share one install.)
 
 ## Not done yet
 
-- **Windows.** The engine, server and screens are the same on Windows; what is missing is
-  the window program and the first-open setup around `install/install_windows.ps1`. It has
-  to be built and tried on a Windows PC.
+- **Windows by hand.** The Windows program builds and set itself up on GitHub's Windows
+  machine (2026-12-27); nobody has clicked through it on a PC yet. The three tools of
+  2026-12-28 were tried on a Mac only.
+- **The 2026-12-28 tools on real plates.** Tried on the example movies and on copies of
+  them (three "plates", whole movies against movies with 10, 15 and 20 s left out). Not yet
+  on a plate filmed in four places per well (`_s1`..`_s4`), not on a real drug experiment,
+  and not on real repeat plates. The same holds for the additions of the evening of
+  2026-12-28 (wells left out, a series of time points, PDF/SVG and PowerPoint output). A paired test on 3 or 4 plates only finds large, consistent
+  differences; the screens say so.
+- **The PowerPoint file** has been read back by python-pptx and drawn by LibreOffice; it has
+  not been opened in PowerPoint or Keynote themselves. Its graphs are pictures (the numbers
+  cannot be edited in PowerPoint); only the heading is text.
+- **An install made before 0.2** has no PowerPoint writer. The app adds it by itself the
+  first time a PowerPoint file is asked for (needs the internet once); that path is covered
+  by a test with a pretend download, not by a real old install.
+- **Suggest a number** was tried on made-up firing times only: the example movies are
+  shorter than 90 s, too short for it to judge, and no real plate was at hand.
+- **A series of time points** tests the first against the last only; there is no test of a
+  trend across all of them.
+- **Before and after** matches wells by name only. It cannot follow one cell from the first
+  movie to the second.
 - **Check before filming on real stills.** Tried on single frames and short movies made
   from the average pictures of four real recordings with camera-like noise added (within
   1 to 4 percentage points of the whole-movie number); not yet on a picture taken at the

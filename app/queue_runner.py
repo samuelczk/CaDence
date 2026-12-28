@@ -32,7 +32,7 @@ def main() -> int:
             return 0
         try:
             engine.start(item["folder"], item["sensor"], item["profile"], item.get("force", False),
-                         item.get("delete_bin", True), item.get("fps"))
+                         item.get("delete_bin", True), item.get("fps"), item.get("skip_start"))
             log(f"started {item['folder']}")
         except Exception as exc:        # a folder that is gone must not stop the rest of the list
             log(f"skipped {item.get('folder')}: {exc}")

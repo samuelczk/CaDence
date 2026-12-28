@@ -30,6 +30,7 @@ for _p in (REPO, REPO / "tools"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import detection_profiles  # noqa: E402
+import trim_start  # noqa: E402
 
 VIEWER_VERSION = 2          # tools/viewer_data.py; older files are made again
 
@@ -204,8 +205,14 @@ def folder_info(raw: str) -> dict:
                       "that holds the movies themselves, not a folder above it."
                       + folder_hint(folder))
     remember_folder(folder)
+    trimmed = trim_start.trimmed_seconds(folder)
     per = dict(load_state().get("folders", {}).get(str(folder), {}))
     last = read_run(folder) or {}
+    if trimmed is not None:      # copies without their start: the choices of the whole movies
+        whole = dict(load_state().get("folders", {}).get(str(folder.parent), {}))
+        per = {**{k: whole.get(k) for k in ("sensor", "profile")}, **{k: v for k, v in per.items() if v}}
+        per.pop("skip_start", None)
+        last = last or read_run(folder.parent) or {}
     argv = [str(a) for a in last.get("argv") or []]     # a run started from the classic page
     for key, flag in (("sensor", "--indicator"), ("profile", "--profile")):
         if not per.get(key):
@@ -216,6 +223,8 @@ def folder_info(raw: str) -> dict:
         per["sensor"] = None
     example = folder == example_folder().resolve()
     return {"path": str(folder), "name": folder.name, "movies": len(movies),
+            "trimmed": trimmed, "whole": str(folder.parent) if trimmed is not None else None,
+            "skip_start": per.get("skip_start") or None,
             "found_cells": len(done), "analyzed": len(books), "example": example,
             "sensor": per.get("sensor") or ("jgcamp8s" if example else guess_sensor(folder)),
             "profile": per.get("profile") or detection_profiles.DEFAULT_NAME,
@@ -268,8 +277,18 @@ def parse_check(text: str) -> list[dict]:
     return out
 
 
+def skip_seconds(value) -> float | None:
+    """The seconds to leave out at the start of every movie, or None for the whole movie."""
+    if value in (None, "", 0, "0", False):
+        return None
+    try:
+        return trim_start.check_seconds(value)
+    except trim_start.TrimProblem as e:
+        raise Problem(str(e))
+
+
 def analyze_argv(folder: Path, sensor: str, profile: str, *, dry_run=False, force=False,
-                 delete_bin=False, fps=None) -> list[str]:
+                 delete_bin=False, fps=None, skip_start=None) -> list[str]:
     if sensor not in SENSOR_KEYS:
         raise Problem("Choose which calcium sensor was used.")
     argv = [str(env_python("analysis")), str(REPO / "tools" / "analyze_folder.py"), str(folder),
@@ -282,6 +301,8 @@ def analyze_argv(folder: Path, sensor: str, profile: str, *, dry_run=False, forc
         argv.append("--delete-bin")
     if fps:
         argv += ["--fps", str(float(fps))]
+    if skip_start and not dry_run:
+        argv += ["--skip-start", f"{float(skip_start):g}"]
     return argv
 
 
@@ -292,24 +313,46 @@ def minutes_text(minutes: float) -> str:
     return f"about {hours:.0f} hour{'s' if round(hours) != 1 else ''}"
 
 
-def check(raw: str, sensor: str, profile: str, force=False, fps=None) -> dict:
+def check(raw: str, sensor: str, profile: str, force=False, fps=None, skip_start=None) -> dict:
     folder = clean_path(raw)
+    skip = skip_seconds(skip_start)
+    if skip and trim_start.trimmed_seconds(folder) is not None:
+        raise Problem("The movies in this folder already have their start left out. Open the "
+                      "folder they came from to leave out a different length.")
     r = run_tool(analyze_argv(folder, sensor, profile, dry_run=True, force=force, fps=fps))
     out = r.stdout + r.stderr
     rows = parse_check(out)
+    short = []
+    if skip:
+        # A movie whose cells are found still has to be measured again without its start.
+        copies = trim_start.folder_for(folder, skip)
+        for x in rows:
+            done = (copies / x["id"] / "suite2p" / "plane0" / f"{x['id']}_metrics.xlsx").is_file()
+            if x["todo"] == "skip" and (force or not done):
+                x["todo"] = "trim"
+            if x["sec"] is not None and x["sec"] - skip < trim_start.MIN_LEFT_S:
+                short.append(x["id"])
     todo = [x for x in rows if x["todo"] != "skip"]
     res = {"ok": r.returncode == 0, "rows": rows, "todo": len(todo), "details": out[-6000:],
-           "problem": None, "warnings": [], "time": None,
-           "key": json.dumps([str(folder), sensor, profile, bool(force), fps])}
+           "problem": None, "warnings": [], "time": None, "skip_start": skip,
+           "results_folder": str(trim_start.folder_for(folder, skip)) if skip and any(
+               trim_start.folder_for(folder, skip).glob("*/suite2p/plane0/F.npy")) else None,
+           "key": json.dumps([str(folder), sensor, profile, bool(force), fps, skip])}
     if r.returncode != 0:
         res["problem"] = ("These files do not say how fast they were filmed. Open \"More "
                           "options\", type the frames per second, and the check runs again."
                           if "NO RATE" in out else
                           "The check found a problem with this folder. The details are below.")
         return res
-    if todo and sum(x["frames"] for x in todo) / len(todo) >= 1000:
+    long = [x for x in todo if x["todo"] != "trim"]      # finding cells is the slow part
+    if long and sum(x["frames"] for x in long) / len(long) >= 1000:
         per_1800 = 5.5 if IS_MAC else 45.0          # one 3-minute, 1024 x 1024 movie
-        res["time"] = minutes_text(sum(x["frames"] for x in todo) / 1800 * per_1800)
+        res["time"] = minutes_text(sum(x["frames"] for x in long) / 1800 * per_1800)
+    if short:
+        res["warnings"].append(
+            f"{len(short)} of these movies ({', '.join(short[:6])}{', ...' if len(short) > 6 else ''}) "
+            f"are too short to leave out {skip:g} seconds: at least {trim_start.MIN_LEFT_S:g} seconds "
+            "must remain. They will be reported as not done.")
     if any(x["todo"] == "redo" for x in rows):
         res["warnings"].append("Some movies were analyzed before with different cell settings. "
                                "They will be analyzed again and their earlier results replaced.")
@@ -366,11 +409,18 @@ def run_alive(state: dict | None) -> bool:
     return "analyze_folder.py" in r.stdout
 
 
-def start(raw: str, sensor: str, profile: str, force=False, delete_bin=True, fps=None) -> dict:
+def start(raw: str, sensor: str, profile: str, force=False, delete_bin=True, fps=None,
+          skip_start=None) -> dict:
     folder = clean_path(raw)
     if run_alive(read_run(folder)):
         raise Problem("This folder is already being analyzed.")
-    argv = analyze_argv(folder, sensor, profile, force=force, delete_bin=delete_bin, fps=fps)
+    skip = skip_seconds(skip_start)
+    if skip and trim_start.trimmed_seconds(folder) is not None:
+        raise Problem("The movies in this folder already have their start left out. Open the "
+                      "folder they came from to leave out a different length.")
+    argv = analyze_argv(folder, sensor, profile, force=force, delete_bin=delete_bin, fps=fps,
+                        skip_start=skip)
+    copies = trim_start.folder_for(folder, skip) if skip else None
     results = folder / "RESULTS"
     results.mkdir(exist_ok=True)
     kw = {"creationflags": 0x00000200 | 0x08000000} if os.name == "nt" else {"start_new_session": True}
@@ -379,8 +429,9 @@ def start(raw: str, sensor: str, profile: str, force=False, delete_bin=True, fps
                                 stdin=subprocess.DEVNULL, cwd=str(REPO), env=tool_env(), **kw)
     (results / RUN_STATE).write_text(json.dumps(
         {"pid": proc.pid, "argv": argv, "t0": time.time(),
-         "started": time.strftime("%Y-%m-%d %H:%M"), "sensor": sensor, "profile": profile}))
-    remember_folder(folder, sensor=sensor, profile=profile)
+         "started": time.strftime("%Y-%m-%d %H:%M"), "sensor": sensor, "profile": profile,
+         "skip_start": skip, "results_folder": str(copies) if copies else None}))
+    remember_folder(folder, sensor=sensor, profile=profile, skip_start=skip)
     if IS_MAC:          # keep the Mac from going to sleep while this run lasts (a closed lid still sleeps)
         try:
             subprocess.Popen(["/usr/bin/caffeinate", "-i", "-s", "-w", str(proc.pid)],
@@ -426,7 +477,8 @@ def queue_info() -> list[dict]:
              "profile": i.get("profile")} for i in load_queue()["items"]]
 
 
-def queue_add(raw: str, sensor: str, profile: str, force=False, delete_bin=True, fps=None) -> list[dict]:
+def queue_add(raw: str, sensor: str, profile: str, force=False, delete_bin=True, fps=None,
+              skip_start=None) -> list[dict]:
     """Analyze this folder when the analysis that is running now has finished."""
     folder = clean_path(raw)
     if run_alive(read_run(folder)):
@@ -437,7 +489,8 @@ def queue_add(raw: str, sensor: str, profile: str, force=False, delete_bin=True,
         q = load_queue()
         q["items"] = [i for i in q["items"] if i["folder"] != str(folder)]
         q["items"].append({"folder": str(folder), "sensor": sensor, "profile": profile,
-                           "force": bool(force), "delete_bin": bool(delete_bin), "fps": fps})
+                           "force": bool(force), "delete_bin": bool(delete_bin), "fps": fps,
+                           "skip_start": skip_seconds(skip_start)})
         if not _runner_alive(q.get("runner")):
             kw = {"creationflags": 0x00000200 | 0x08000000} if os.name == "nt" else {"start_new_session": True}
             proc = subprocess.Popen([sys.executable, str(REPO / "app" / "queue_runner.py")],
@@ -566,7 +619,11 @@ def run_status(folder: Path | str, brief=False) -> dict:
         return {"state": "none"}
     alive = run_alive(state)
     out = {"state": "running" if alive else "ended", "started": state.get("started"),
-           "sensor": state.get("sensor"), "profile": state.get("profile")}
+           "sensor": state.get("sensor"), "profile": state.get("profile"),
+           "skip_start": state.get("skip_start")}
+    if state.get("results_folder") and any(Path(state["results_folder"]).glob("*/suite2p/plane0/F.npy")):
+        out["results_folder"] = state["results_folder"]
+        out["results_name"] = Path(state["results_folder"]).name
     if brief and not alive:
         return out
     log = read_log(folder)
@@ -727,8 +784,72 @@ def start_excess(times, seconds: float) -> str | None:
         return (f"The cells fire {much} more in the first 30 seconds than in the rest of the "
                 "movie. That can be real, but it is also what a picture that fades quickly at "
                 "the start looks like (bleaching). Look at the traces: if they all slope down "
-                "at the start, do not trust a burst at 0 seconds.")
+                "at the start, do not trust a burst at 0 seconds. To measure without the start, "
+                "open \"More options\" under \"Analyze my movies\" and leave out the first "
+                "20 to 30 seconds.")
     return None
+
+
+def fade_end(times, seconds: float) -> float | None:
+    """Where a burst of firing at the very start of a movie is over, in seconds; None when
+    the movie does not start with one (the same rule as the caution above).
+
+    Counted from the firing times alone: the second by which 90% of the firings above the
+    movie's usual rate have happened."""
+    import numpy as np
+    t = np.sort(np.asarray(times, float))
+    if seconds < 90 or not len(t):
+        return None
+    n_early = int((t < 30).sum())
+    late = float((t >= 30).sum()) / (seconds - 30.0)
+    if n_early < 20 or n_early / 30.0 < 2 * late:
+        return None
+    grid = np.arange(1, 61)
+    excess = np.searchsorted(t, grid, side="left") - late * grid      # firings so far, above the usual rate
+    if excess.max() <= 0:
+        return None
+    return float(grid[int(np.argmax(excess >= 0.9 * excess.max()))])
+
+
+def suggest_skip(raw: str) -> dict:
+    """How many seconds to leave out at the start of this folder's movies, from when their
+    cells fired in the results that are already there."""
+    import math
+    folder = clean_path(raw)
+    if trim_start.trimmed_seconds(folder) is not None:
+        raise Problem("These movies already have their start left out. Open the folder they came from.")
+    books = plate_books(folder)
+    if not books:
+        raise Problem("Analyze the movies once first: the suggestion comes from when their cells fired.")
+    movies, short, unread = [], 0, 0
+    for rid, book in sorted(books.items()):
+        try:
+            d = viewer_data(book.parent)
+        except Problem:
+            unread += 1
+            continue
+        seconds = d["dff"].shape[1] / float(d["fps"])
+        if seconds < 90:
+            short += 1
+            continue
+        movies.append({"id": rid, "end": fade_end(d["event_times"], seconds)})
+    hit = sorted(m["end"] for m in movies if m["end"] is not None)
+    out = {"seconds": None, "movies": movies, "judged": len(movies), "with_burst": len(hit)}
+    if not movies:
+        out["words"] = ("These movies are shorter than 90 seconds. That is too short to tell a burst at the "
+                        "start from the rest of the movie." if short else
+                        "The firing times of these movies could not be read.")
+    elif not hit:
+        out["words"] = (f"None of the {len(movies)} movies starts with a burst of firing, so there is nothing "
+                        "to leave out.")
+    else:
+        worst = hit[max(0, math.ceil(0.9 * len(hit)) - 1)]          # ignore the one or two slowest
+        out["seconds"] = int(min(60, max(5, 5 * math.ceil((worst + 2) / 5))))
+        out["words"] = (f"{len(hit)} of {len(movies)} movies start with a burst of firing. In "
+                        + ("it" if len(hit) == 1 else "nearly all of them it")
+                        + f" is over after about {worst:.0f} seconds, so {out['seconds']} seconds is suggested. "
+                        "Look at a few traces first: leave the start out only if they slope down there.")
+    return out
 
 
 def plane0_of(raw: str, rid: str) -> Path:
@@ -1053,6 +1174,20 @@ def tidy_plate(plate) -> dict:
     return {k: " ".join(str(plate.get(k) or "").split())[:300] for k, _ in PLATE_FIELDS}
 
 
+def tidy_excluded(excluded) -> dict:
+    """Wells (or recordings) left out of every comparison on purpose: {name: reason}."""
+    out = {}
+    for unit, why in (excluded.items() if isinstance(excluded, dict) else []):
+        unit = str(unit).strip()
+        if unit and len(out) < 400:
+            out[unit] = " ".join(str(why or "").split())[:120]
+    return out
+
+
+def excluded_words(excluded: dict) -> str:
+    return "; ".join(f"{u} ({why or 'no reason given'})" for u, why in excluded.items())
+
+
 def compare_key(by: str, only: dict | None) -> str:
     return by if not only else f"{by} | {only['layer']} = {only['value']}"
 
@@ -1065,12 +1200,21 @@ def load_map(folder: Path, kind: str) -> dict:
         saved = {}
     if saved.get("kind") != kind:
         saved = {}
+    if not saved and trim_start.trimmed_seconds(folder) is not None:
+        # Movies with their start left out: begin with the plate map of the whole movies.
+        try:
+            whole = json.loads((folder.parent / "RESULTS" / GROUPS_FILE).read_text(encoding="utf-8"))
+        except Exception:
+            whole = {}
+        if whole.get("kind") == kind:
+            saved = {k: whole.get(k) for k in ("kind", "layers", "groups", "plate", "excluded")}
     layers, results = saved.get("layers"), dict(saved.get("results") or {})
     if layers is None:
         layers = [{"name": "Group", "groups": saved["groups"]}] if saved.get("groups") else []
         if saved.get("result"):
             results[compare_key("Group", None)] = saved["result"]
     return {"layers": tidy_layers(layers), "plate": tidy_plate(saved.get("plate")),
+            "excluded": tidy_excluded(saved.get("excluded")),
             "by": saved.get("by"), "only": saved.get("only"), "results": results}
 
 
@@ -1078,7 +1222,8 @@ def write_map(folder: Path, kind: str, m: dict) -> None:
     names = {lay["name"] for lay in m["layers"]}
     m["results"] = {k: r for k, r in m["results"].items() if r.get("by", "Group") in names}
     first = m["layers"][0] if m["layers"] else None
-    data = {"kind": kind, "layers": m["layers"], "plate": m["plate"], "by": m.get("by"),
+    data = {"kind": kind, "layers": m["layers"], "plate": m["plate"],
+            "excluded": m.get("excluded") or {}, "by": m.get("by"),
             "only": m.get("only"), "results": m["results"],
             # the two lines below are what the app wrote before maps had several labels
             "groups": first["groups"] if first else {},
@@ -1133,13 +1278,14 @@ def compare_info(raw: str) -> dict:
             "n_recordings": len(in_wells),
             "left_out": sorted(set(books) - set(in_wells)) if wells else [],
             "layers": m["layers"], "plate": m["plate"], "plate_fields": PLATE_FIELDS,
+            "excluded": {u: why for u, why in m["excluded"].items() if u in (wells or books)},
             "by": by, "only": only, "results": results, "max_layers": MAP_LAYERS_MAX,
             "groups": first["groups"] if first and first["groups"] else None,
             "colours": GROUP_COLOURS,
             "result": results.get(compare_key(by, only)) if by else None}
 
 
-def save_map(raw: str, layers, plate=None, by=None, only=None) -> dict:
+def save_map(raw: str, layers, plate=None, by=None, only=None, excluded=None) -> dict:
     """Keep the plate map as it is on the screen (no comparison is made)."""
     folder = clean_path(raw)
     info = compare_info(str(folder))
@@ -1147,6 +1293,8 @@ def save_map(raw: str, layers, plate=None, by=None, only=None) -> dict:
     m["layers"] = tidy_layers(layers)
     if plate is not None:
         m["plate"] = tidy_plate(plate)
+    if excluded is not None:
+        m["excluded"] = tidy_excluded(excluded)
     names = [x["name"] for x in m["layers"]]
     m["by"] = by if by in names else (names[0] if names else None)
     m["only"] = tidy_only(only, m["layers"], m["by"]) if m["by"] else None
@@ -1208,13 +1356,16 @@ CLUMP_GRAPH_WORDS = [("Clumped", "How much of the cells sits in clumps"),
                      ("Analysed_cells_sitting_in_clumps", "Analyzed cells that sit in a clump")]
 
 
-def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=None, plate=None) -> dict:
+def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=None, plate=None,
+            excluded=None) -> dict:
     """Compare the groups of one label of the plate map, optionally only within one group
     of another label (for example WT against mutant, only on one coating)."""
     folder = clean_path(raw)
     info = compare_info(str(folder))
     kind = info["kind"]
     m = load_map(folder, kind)
+    if excluded is not None:
+        m["excluded"] = tidy_excluded(excluded)
     if layers is not None:
         m["layers"] = tidy_layers(layers)
         if plate is not None:
@@ -1237,8 +1388,14 @@ def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=Non
         keep = set(next(x for x in m["layers"] if x["name"] == only["layer"])["groups"][only["value"]])
         groups = {g: [u for u in us if u in keep] for g, us in groups.items()}
         groups = {g: us for g, us in groups.items() if us}
+    # Wells marked as left out stay in the plate map, but take no part in the comparison.
+    left_out = {u: m["excluded"][u] for us in groups.values() for u in us if u in m["excluded"]}
+    groups = {g: [u for u in us if u not in left_out] for g, us in groups.items()}
+    groups = {g: us for g, us in groups.items() if us}
     if len(groups) < 2:
-        raise Problem(f"Fewer than two groups have wells where {only['layer']} is {only['value']}."
+        raise Problem("Without the wells you marked as left out, fewer than two groups have wells."
+                      if left_out else
+                      f"Fewer than two groups have wells where {only['layer']} is {only['value']}."
                       if only else "Put wells in at least two groups, and give each group a name.")
     flat = [u for us in groups.values() for u in us]
     books = plate_books(folder)
@@ -1250,7 +1407,7 @@ def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=Non
     result = {"workbook": str(out), "names": names, "made": time.strftime("%Y-%m-%d %H:%M"),
               "counts": [len(groups[g]) for g in names], "graphs": [], "more_graphs": [],
               "clump_graphs": [], "clumping": None, "tables": [], "warnings": [], "stale": False,
-              "key": key, "by": by, "only": only}
+              "key": key, "by": by, "only": only, "excluded": left_out}
     if kind == "wells":
         unknown = sorted(set(flat) - set(info["wells"]))
         if unknown:
@@ -1268,6 +1425,13 @@ def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=Non
         argv = [env_python("analysis"), REPO / "tools" / "clumping.py", folder, "--into", out]
         for k, v in map_notes(m, by, only):
             argv += ["--note", f"{k}={v}"]
+        if left_out:
+            argv += ["--note", "Left out on purpose=" + excluded_words(left_out)
+                     + ". These wells are not in this workbook."]
+        cut = trim_start.trimmed_seconds(folder)
+        if cut is not None:
+            argv += ["--note", f"Start of the movies=The first {cut:g} s of every movie were left out "
+                               "(tools/trim_start.py). Cells and pictures are those of the whole movies."]
         r = run_tool(argv, timeout=3600)
         for ln in reversed(r.stdout.splitlines() if r.returncode == 0 else []):
             if ln.startswith("CLUMPING_JSON "):
@@ -1319,6 +1483,377 @@ def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=Non
     m["by"], m["only"] = by, only
     write_map(folder, kind, m)
     return result
+
+
+# ── Comparisons where every sample has a partner: plates, and before/after ──
+PAIRED_HEADLINES = [("Percent active", "How many cells fired"),
+                    ("Average firing rate", "How often they fired"),
+                    ("...and how big vs chance", "How much they fired together (above chance)"),
+                    ("Network bursts", "How often the whole network fired at once"),
+                    ("Clumped (", "How much of the cells sits in clumps")]
+PAIRED_FOLDERS = {"plates": "Across plates", "change": "Before and after"}
+
+
+def paired_root() -> Path:
+    """Where comparisons of several plates are kept: they belong to no single plate."""
+    return install_dir() / PAIRED_FOLDERS["plates"]
+
+
+def file_name(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r'[^A-Za-z0-9 _.,()=+-]+', " ", text)).strip(" .")[:90] or "comparison"
+
+
+def plate_summary(folder: Path) -> dict | None:
+    """What the pages that compare whole folders need to know about one analyzed folder."""
+    books = plate_books(folder)
+    if not books:
+        return None
+    in_wells = sorted(r for r in books if WELL_RE.match(r))
+    wells = sorted({WELL_RE.match(r)[1] + WELL_RE.match(r)[2] for r in in_wells})
+    kind = "wells" if wells else "names"
+    m = load_map(folder, kind)
+    data = _clump_read(folder) or {}
+    try:
+        example = folder == example_folder().resolve()
+    except Problem:
+        example = False
+    units = wells or sorted(books)
+    return {"path": str(folder), "name": folder.name, "where": str(folder.parent), "kind": kind,
+            "units": units, "recordings": len(books),
+            "excluded": {u: why for u, why in m["excluded"].items() if u in units},
+            "layers": [x for x in m["layers"] if len(x["groups"]) >= 1], "plate": m["plate"],
+            "details": "; ".join(f"{words.lower()}: {m['plate'][k]}" for k, words in PLATE_FIELDS
+                                 if m["plate"].get(k)),
+            "um_per_px": (data.get("pixel_sizes") or [None])[0],
+            "trimmed": trim_start.trimmed_seconds(folder), "example": example}
+
+
+def paired_saved(kind: str, folder: Path | None = None) -> list[dict]:
+    """Comparisons made earlier that are still on disk, newest first."""
+    roots = [paired_root()] if kind == "plates" else \
+        [f / "RESULTS" / "before and after" for f in ([folder] if folder else known_folders())]
+    out = []
+    for root in roots:
+        for p in (root.glob("*/result.json") if root.is_dir() else []):
+            try:
+                r = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if Path(r.get("workbook", "")).is_file():
+                out.append(r)
+    return sorted(out, key=lambda r: r.get("made", ""), reverse=True)[:12]
+
+
+def paired_info() -> dict:
+    folders = []
+    for f in known_folders():
+        s = plate_summary(f) if f.is_dir() else None
+        if s:
+            folders.append(s)
+    return {"folders": folders, "plates": paired_saved("plates"), "change": paired_saved("change"),
+            "min_pairs": 3}
+
+
+def _same_scale(sums: list[dict]) -> list[str]:
+    out = []
+    ums = [(s["name"], s["um_per_px"]) for s in sums if s["um_per_px"]]
+    if ums and max(u for _, u in ums) / min(u for _, u in ums) > 1.15:
+        out.append("These folders were not filmed at the same magnification ("
+                   + ", ".join(f"{n}: {u:g} µm per pixel" for n, u in ums) + "). A stronger objective "
+                   "sees fewer and bigger cells, so their numbers cannot be set side by side.")
+    cut = {s["trimmed"] for s in sums}
+    if len(cut) > 1:
+        out.append("These folders do not use the same part of their movies ("
+                   + ", ".join(f"{s['name']}: " + ("whole movies" if s["trimmed"] is None
+                                                   else f"first {s['trimmed']:g} s left out") for s in sums)
+                   + "). Leave out the same number of seconds everywhere before comparing.")
+    books = []
+    for s in sums:
+        books += list(plate_books(Path(s["path"])).values())[:2]
+    return out + comparison_warnings(books)
+
+
+def _layer(summary: dict, name: str) -> dict | None:
+    return next((x for x in summary["layers"] if x["name"].lower() == str(name).lower()), None)
+
+
+def _groups_of(summary: dict, by: str, only: dict | None) -> dict:
+    lay = _layer(summary, by)
+    if lay is None:
+        raise Problem(f"{summary['name']} has no label called \"{by}\" in its plate map. Open it, "
+                      "go to \"Compare my groups\" and say what is in each well.")
+    groups = {g: [u for u in us if u not in summary["excluded"]] for g, us in lay["groups"].items()}
+    if only:
+        other = _layer(summary, only.get("layer"))
+        value = next((g for g in (other or {"groups": {}})["groups"]
+                      if g.lower() == str(only.get("value")).lower()), None)
+        if value is None:
+            raise Problem(f"{summary['name']} has no wells where {only.get('layer')} is {only.get('value')}.")
+        keep = set(other["groups"][value])
+        groups = {g: [u for u in us if u in keep] for g, us in groups.items()}
+    return {g: us for g, us in groups.items() if us}
+
+
+def run_paired(spec: dict, kind: str, extra: dict) -> dict:
+    out = Path(spec["out"])
+    out.mkdir(parents=True, exist_ok=True)
+    spec_file = out / "spec.json"
+    spec_file.write_text(json.dumps(spec, indent=1), encoding="utf-8")
+    r = run_tool([env_python("analysis"), REPO / "tools" / "paired_compare.py", spec_file], timeout=3600)
+    text = r.stdout + r.stderr
+    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith(("PAIRED_JSON ", "PAIRED_PROBLEM "))), "")
+    if line.startswith("PAIRED_PROBLEM "):
+        raise Problem(line[len("PAIRED_PROBLEM "):])
+    if r.returncode != 0 or not line:
+        if "PermissionError" in text:
+            raise Problem("The comparison file is open in Excel. Close it and compare again.")
+        raise Problem("The comparison did not work:\n" + text[-1500:])
+    res = json.loads(line[len("PAIRED_JSON "):])
+    files = {g["measure"]: g["file"] for g in res["graphs"]}
+    used, head, more = set(), [], []
+    for start, words in PAIRED_HEADLINES:
+        row = next((x for x in res["rows"] if x["measure"].startswith(start) and x["measure"] in files), None)
+        if row:
+            used.add(row["measure"])
+            head.append({**row, "title": words, "file": files[row["measure"]]})
+    for row in res["rows"]:
+        if row["measure"] not in used:
+            more.append({**row, "title": row["measure"], "file": files.get(row["measure"])})
+    res.update(kind=kind, title=spec["title"], headline=head, more=more, **extra)
+    res.pop("rows", None)
+    res.pop("graphs", None)
+    (out / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    return res
+
+
+def across(folders, by: str, only=None) -> dict:
+    """The same comparison on several plates, where a plate counts once."""
+    paths = []
+    for f in folders or []:
+        p = clean_path(f)
+        if p not in paths:
+            paths.append(p)
+    if len(paths) < 2:
+        raise Problem("Choose at least two plates.")
+    sums = []
+    for p in paths:
+        s = plate_summary(p) if p.is_dir() else None
+        if s is None:
+            raise Problem(f"{p.name} has no finished results any more.")
+        sums.append(s)
+    seen = {}
+    for s in sums:                       # two folders with one name: say where each is
+        seen.setdefault(s["name"], []).append(s)
+    for name, same in seen.items():
+        if len(same) > 1:
+            for s in same:
+                s["name"] = f"{name} ({Path(s['where']).name})"
+    only = only if isinstance(only, dict) and only.get("layer") and only.get("value") else None
+    spelled, per_plate = {}, []
+    for s in sums:
+        groups = _groups_of(s, by, only)
+        per_plate.append({spelled.setdefault(g.lower(), g): us for g, us in groups.items()})
+    shared = [g for g in spelled.values() if sum(1 for gp in per_plate if gp.get(g)) >= 2]
+    if len(shared) < 2:
+        raise Problem("These plates do not share two groups with the same name. "
+                      + " ".join(f"{s['name']} has {', '.join(gp) or 'no groups'}." for s, gp in zip(sums, per_plate))
+                      + " Give the groups the same names on every plate.")
+    warnings, notes = _same_scale(sums), []
+    for s in sums:
+        try:
+            clumping(s["path"])
+        except Problem:
+            warnings.append(f"How clumped the cells are could not be measured for {s['name']}.")
+    batches = {}
+    for s in sums:
+        if s["plate"].get("batch"):
+            batches.setdefault(s["plate"]["batch"].strip().lower(), []).append(s["name"])
+    for text, names in batches.items():
+        if len(names) > 1:
+            warnings.append(f"{' and '.join(names)} have the same batch written down (\"{text}\"). Plates "
+                            "from one batch are not independent repeats: a difference they share can come "
+                            "from the batch instead of from the groups.")
+    blank = [s["name"] for s in sums if not s["plate"].get("batch")]
+    if blank:
+        notes.append(f"No batch is written down for {', '.join(blank)}. Fill in \"About this plate\" under "
+                     "\"Compare my groups\" so repeats from the same batch can be told apart.")
+    by_name = _layer(sums[0], by)["name"]
+    only_words = f"{only['layer']} = {only['value']}" if only else None
+    title = f"{by_name}" + (f", {only_words}" if only_words else "") + f" across {len(sums)} plates"
+    out = paired_root() / file_name(
+        f"{by_name}{', ' + only_words if only_words else ''} - " + ", ".join(s["name"] for s in sums))
+    spec = {"mode": "plates", "out": str(out), "title": file_name(title), "by": by_name, "only": only_words,
+            "groups": shared,
+            "plates": [{"name": s["name"], "folder": s["path"], "details": s["details"],
+                        "left_out": s["excluded"],
+                        "groups": {g: gp.get(g, []) for g in shared}} for s, gp in zip(sums, per_plate)]}
+    for s in sums:
+        if s["excluded"]:
+            notes.append(f"Left out on purpose on {s['name']}: {excluded_words(s['excluded'])}.")
+    return run_paired(spec, "plates", {
+        "warnings": warnings, "notes": notes, "by": by_name, "only": only,
+        "folders": [s["path"] for s in sums],
+        "wells": {s["name"]: {g: len(gp.get(g, [])) for g in shared} for s, gp in zip(sums, per_plate)}})
+
+
+def change(before: str, after: str, by=None, only=None) -> dict:
+    """What changed between two movies of the same wells (before and after)."""
+    if clean_path(before) == clean_path(after):
+        raise Problem("Choose two different folders: one filmed before, one filmed after.")
+    return series([{"folder": before, "label": "Before"}, {"folder": after, "label": "After"}], by, only)
+
+
+SERIES_MAX = 8
+
+
+def series(points, by=None, only=None) -> dict:
+    """The same wells filmed two or more times: before and after, or a series of days."""
+    pts = []
+    for p in points or []:
+        if not isinstance(p, dict) or not p.get("folder"):
+            continue
+        path = clean_path(p["folder"])
+        if any(path == q["path"] for q in pts):
+            raise Problem(f"{path.name} is there twice. Every time point needs a folder of its own.")
+        pts.append({"path": path, "label": tidy_name(p.get("label"))[:16]})
+    if len(pts) < 2:
+        raise Problem("Choose at least two folders of the same wells: one filmed earlier, one later.")
+    if len(pts) > SERIES_MAX:
+        raise Problem(f"At most {SERIES_MAX} time points can be compared at once.")
+    two = len(pts) == 2
+    seen = set()
+    for i, q in enumerate(pts):          # every time point gets a short name of its own
+        label = q["label"] or (("Before", "After")[i] if two else f"Time {i + 1}")
+        while label.casefold() in seen:
+            label += " (2)"
+        seen.add(label.casefold())
+        q["label"] = label
+    sums = []
+    for q in pts:
+        s = plate_summary(q["path"]) if q["path"].is_dir() else None
+        if s is None:
+            raise Problem(f"{q['path'].name} has no finished results. Analyze its movies first.")
+        sums.append(s)
+    first, last = sums[0], sums[-1]
+    everywhere = [u for u in last["units"] if all(u in s["units"] for s in sums[:-1])]
+    if not everywhere:
+        raise Problem(f"No well of {last['name']} has the same name as a well of "
+                      + (first["name"] if two else "every other folder")
+                      + ". Wells are matched by name (B02 with B02), so the folders must hold the same wells.")
+    left_out = {}
+    for s in sums:
+        left_out.update({u: why for u, why in s["excluded"].items() if u in everywhere})
+    common = [u for u in everywhere if u not in left_out]
+    if not common:
+        raise Problem("Every well these folders share is marked as left out.")
+    groups, by_name = None, None
+    only = only if isinstance(only, dict) and only.get("layer") and only.get("value") else None
+    if by:
+        src = next((s for s in reversed(sums) if _layer(s, by)), None)
+        if src is None:
+            raise Problem(f"None of these folders has a label called \"{by}\" in its plate map.")
+        groups = {g: [u for u in us if u in common] for g, us in _groups_of(src, by, only).items()}
+        groups = {g: us for g, us in groups.items() if us}
+        by_name = _layer(src, by)["name"]
+        if not groups:
+            raise Problem("None of the wells in these groups is in every folder.")
+    warnings, notes = _same_scale(sums), []
+    for s in sums:
+        try:
+            clumping(s["path"])
+        except Problem:
+            warnings.append(f"How clumped the cells are could not be measured for {s['name']}.")
+    missing = sorted(set().union(*[set(s["units"]) for s in sums]) - set(everywhere))
+    if missing:
+        warnings.append(f"{len(missing)} well{'s are' if len(missing) != 1 else ' is'} not in "
+                        f"{'both' if two else 'every one'} of the folders and left out: "
+                        f"{', '.join(missing[:12])}{', ...' if len(missing) > 12 else ''}.")
+    if left_out:
+        notes.append(f"Left out on purpose: {excluded_words(left_out)}.")
+    if two:
+        title = f"{last['name']} against {first['name']}"
+        sub = f"after {first['name']}"
+    else:
+        title = f"{last['name']} over {len(sums)} time points"
+        sub = f"{len(sums)} time points from {first['name']}"
+    out = pts[-1]["path"] / "RESULTS" / "before and after" / file_name(sub + (f", by {by_name}" if by_name else ""))
+    spec = {"mode": "change", "out": str(out), "title": file_name(title), "by": by_name, "groups": groups,
+            "left_out": left_out,
+            "points": [{"label": q["label"], "name": s["name"], "folder": s["path"]} for q, s in zip(pts, sums)]}
+    return run_paired(spec, "change", {
+        "warnings": warnings, "notes": notes, "by": by_name, "only": only,
+        "before": first["path"], "after": last["path"], "before_name": first["name"], "after_name": last["name"],
+        "points": [{"path": s["path"], "name": s["name"], "label": q["label"]} for q, s in zip(pts, sums)]})
+
+
+# ── Pictures of the graphs, made for slides ─────────────────────────────────
+def _slide_source(raw: str) -> Path:
+    src = clean_path(raw)
+    if src.suffix.lower() not in (".xlsx", ".json") or not src.is_file() or not allowed(src):
+        raise Problem("That comparison is not there any more. Compare again first.")
+    return src
+
+
+def slide_list(source: str) -> dict:
+    """The graphs of one comparison that can be made into slide pictures."""
+    import figures
+    src = _slide_source(source)
+    try:
+        figs = figures.load_figures(src)
+    except Exception as exc:
+        raise Problem(f"The graphs of this comparison could not be read: {exc}")
+    heads = [h for h, _ in PAIRED_HEADLINES]
+    return {"source": str(src), "folder": str(src.parent / "slides"),
+            "graphs": [{"n": i, "title": f["title"],
+                        "headline": any(f["title"].startswith(h) for h in heads)}
+                       for i, f in enumerate(figs, 1)]}
+
+
+def add_pptx_part() -> bool:
+    """Installs made before version 0.2 lack the package that writes PowerPoint files. It is
+    small, so the app adds it to its own Python the first time it is needed."""
+    import figures
+    r = run_tool([env_python("analysis"), "-m", "pip", "install", "--no-input",
+                  "--disable-pip-version-check", f"python-pptx=={figures.PPTX_PIN}"], timeout=600)
+    return r.returncode == 0
+
+
+def slides(source: str, picks, per_slide=1, transparent=False, heading="", pptx=False, paper=False) -> dict:
+    """Slide pictures of the chosen graphs; optionally a PowerPoint file of them, and every
+    graph on its own as PDF and SVG for papers and posters."""
+    src = _slide_source(source)
+    picks = [int(x) for x in picks or []]
+    if not picks:
+        raise Problem("Tick at least one graph.")
+    out = src.parent / "slides"
+    argv = [env_python("analysis"), REPO / "tools" / "figures.py", src, "--out", out,
+            "--pick", ",".join(str(i) for i in picks), "--per-slide", str(int(per_slide) if per_slide else 1)]
+    if transparent:
+        argv.append("--transparent")
+    if str(heading or "").strip():
+        argv += ["--heading", str(heading).strip()[:90]]
+    if pptx:
+        argv.append("--pptx")
+    if paper:
+        argv += ["--paper", src.parent / "figures for papers"]
+
+    def run():
+        r = run_tool(argv, timeout=900)
+        line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("SLIDES_JSON ")), "")
+        if r.returncode != 0 or not line:
+            text = r.stdout + r.stderr
+            if "PermissionError" in text:
+                raise Problem("One of the files is open in another program (PowerPoint?). Close it and save again.")
+            raise Problem("The slide pictures could not be made:\n" + text[-1200:])
+        return json.loads(line[len("SLIDES_JSON "):])
+    res = run()
+    if pptx and res.get("pptx_missing"):
+        res = run() if add_pptx_part() else res
+        if res.get("pptx_missing"):
+            res["pptx_problem"] = ("The pictures are saved, but the PowerPoint file could not be made: the part "
+                                   "that writes it is missing and could not be downloaded. Connect to the "
+                                   "internet and save again.")
+    return res
 
 
 # ── Before filming: how clumped is this well? ───────────────────────────────
@@ -1580,7 +2115,7 @@ def preview(raw: str, movie: str, p: dict, area: str, fps=None) -> dict:
 def allowed(path: Path) -> bool:
     """Only files inside a folder the person opened here, or inside the install."""
     path = path.resolve()
-    roots = [*known_folders(), install_dir()]
+    roots = [*known_folders(), install_dir(), paired_root()]
     return any(root == path or root in path.parents for root in roots)
 
 

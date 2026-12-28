@@ -2,8 +2,10 @@
 
 Run with the `gui` environment's Python:   python tests/test_app.py
 Covers: reading the folder check and a run's log into words, the outline of a cell, group
-names, the plate map with several labels, how clumped a picture is, which files the app may
-show, and that the server answers only this computer and only the window that holds the key.
+names, the plate map with several labels, how clumped a picture is, leaving out the first
+seconds of a movie, the paired tests behind "across plates" and "before and after", reading a
+comparison back into graphs for slides, which files the app may show, and that the server
+answers only this computer and only the window that holds the key.
 
 Optional, on a machine with a real install: set CNP_APP_TEST_FOLDER to an already analyzed
 folder (for example the example movies) and CNP_CONDA_BASE to the install's conda folder;
@@ -39,6 +41,7 @@ import plate_report  # noqa: E402
 # Whatever install is used, the tests keep their notes (recent folders, waiting list) to themselves.
 engine._state_path = lambda: TMP / "app_state.json"
 engine._queue_path = lambda: TMP / "app_queue.json"
+engine.paired_root = lambda: TMP / "Across plates"
 engine.reveal = lambda path: None
 
 CHECK = """\
@@ -369,11 +372,16 @@ def test_plate_map():
     m["layers"] = two
     m["results"] = {"Genotype": dict(old_result, by="Genotype"), "Gone | a = b": dict(old_result, by="Gone")}
     m["plate"] = engine.tidy_plate({"batch": "diff 3"})
+    assert m["excluded"] == {} and engine.tidy_excluded(["B02"]) == {}
+    m["excluded"] = engine.tidy_excluded({" C02 ": " out  of\n focus ", "": "x", "D09": None})
+    assert m["excluded"] == {"C02": "out of focus", "D09": ""}
+    assert engine.excluded_words(m["excluded"]) == "C02 (out of focus); D09 (no reason given)"
     engine.write_map(plate, "wells", m)
     back = json.loads(saved.read_text())
     assert back["groups"] == two[0]["groups"] and back["result"]["by"] == "Genotype"       # still readable by an older app
     again = engine.load_map(plate, "wells")
     assert again["layers"] == two and list(again["results"]) == ["Genotype"] and again["plate"]["batch"] == "diff 3"
+    assert again["excluded"] == {"C02": "out of focus", "D09": ""}          # the well stays in its group, marked
     notes = dict(engine.map_notes(again, "Genotype", {"layer": "Coating", "value": "PDL"}))
     assert notes["Compared by"] == "Genotype" and "Coating is PDL" in notes["Only the wells where"]
     assert notes["Plate map: Coating"] == "PDL: B02, C02" and notes["Plate: batch or differentiation"] == "diff 3"
@@ -382,11 +390,13 @@ def test_plate_map():
     recs = [{"id": w, "well": w, "analyzed": True, "warnings": [],
              "tiles": [{"label": x, "value": "1"} for x in "abcde"]} for w in ("B02", "C02")]
     info = {"kind": "wells", "wells": ["B02", "C02"], "rows": ["B", "C"], "cols": ["02"], "layers": two,
-            "colours": engine.GROUP_COLOURS, "plate": again["plate"], "plate_fields": engine.PLATE_FIELDS, "result": None}
+            "colours": engine.GROUP_COLOURS, "plate": again["plate"], "plate_fields": engine.PLATE_FIELDS, "result": None,
+            "excluded": {"C02": "out of <focus>"}}
     clump = {"recordings": {"B02": {"used": True, "clumped": 41.6}, "C02": {"used": False, "clumped": None}}}
     page = plate_report.build(plate, recs, info, {}, "0.0", clump)
     assert "What is in each well" in page and "Coating" in page and "diff 3" in page and "not been compared yet" in page
     assert "Cells in clumps" in page and "42%" in page and "<script" not in page
+    assert "Left out of every comparison on purpose" in page and "C02 (out of &lt;focus&gt;)" in page
 
 
 def test_clumping():
@@ -439,6 +449,361 @@ def test_clumping():
     assert engine.set_clump_limit("150") == {"limit": None} and engine.set_clump_limit("") == {"limit": None}
     # No recordings: nothing to measure, and nothing is started.
     assert engine.clumping(str(TMP / "map plate"))["recordings"] == {}
+
+
+def test_start_left_out():
+    """Leaving out the first seconds of every movie: a copy is cut, the recording is only read."""
+    import trim_start
+    plate = TMP / "fade plate"
+    src = plate / "B02" / "suite2p" / "plane0"
+    src.mkdir(parents=True)
+    rng, n = np.random.default_rng(5), 900
+    F = rng.normal(100, 5, (4, n)).astype(np.float32)
+    np.save(src / "F.npy", F)
+    np.save(src / "Fneu.npy", F * 0.5)
+    np.save(src / "spks.npy", F * 0)
+    np.save(src / "iscell.npy", np.ones((4, 2)))
+    np.save(src / "stat.npy", np.array([{"ypix": np.arange(3)}] * 4, dtype=object), allow_pickle=True)
+    np.save(src / "ops.npy", {"fs": 10.0, "nframes": n, "Ly": 8, "Lx": 8,
+                              "yoff": np.zeros(n, int), "xoff": np.zeros(n, int)})
+    (src / "cell_rule.json").write_text("{}")
+    before = {p.name: p.read_bytes() for p in src.iterdir()}
+    out = trim_start.folder_for(plate, 20)
+    assert out.parent == plate and out.name == "fade plate (first 20 s left out)"
+    made, words = trim_start.make(src, out / "B02", 20)
+    dst = out / "B02" / "suite2p" / "plane0"
+    assert made and "200 of 900" in words, words
+    assert np.array_equal(np.load(dst / "F.npy"), F[:, 200:]) and np.load(dst / "Fneu.npy").shape == (4, 700)
+    ops = np.load(dst / "ops.npy", allow_pickle=True).item()
+    assert ops["nframes"] == 700 and ops["trimmed_start_frames"] == 200 and len(ops["yoff"]) == n
+    assert (dst / "cell_rule.json").is_file() and (dst / "stat.npy").is_file()
+    assert trim_start.trimmed_seconds(out) == 20 and trim_start.trimmed_seconds(plate) is None
+    assert {p.name: p.read_bytes() for p in src.iterdir()} == before, "the recording itself must only be read"
+    assert trim_start.make(src, out / "B02", 20)[0] is False            # nothing changed: the copy is kept
+    (dst / "B02_metrics.xlsx").write_bytes(b"a result of the old copy")
+    st = (src / "iscell.npy").stat()
+    os.utime(src / "iscell.npy", ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))    # the cell list was chosen again
+    assert trim_start.make(src, out / "B02", 20)[0] is True and not (dst / "B02_metrics.xlsx").exists()
+    foreign = plate / "someone elses folder"
+    (foreign / "suite2p" / "plane0").mkdir(parents=True)
+    for args, word in (((src, out / "B02", 80), "at least"), ((dst, plate / "twice", 5), "already"),
+                       ((src, foreign, 20), "not made by this program")):
+        try:
+            trim_start.make(*args)
+            raise AssertionError(f"must be refused: {word}")
+        except trim_start.TrimProblem as exc:
+            assert word in str(exc), exc
+    assert (foreign / "suite2p" / "plane0").is_dir() and not (plate / "twice").exists()
+    for bad in (0, -5, "abc", 5000, None):
+        try:
+            trim_start.check_seconds(bad)
+            raise AssertionError(f"{bad!r} seconds must be refused")
+        except trim_start.TrimProblem:
+            pass
+    assert engine.skip_seconds("") is None and engine.skip_seconds(0) is None and engine.skip_seconds("20") == 20.0
+    try:
+        engine.skip_seconds("-3")
+        raise AssertionError("a negative number of seconds must be refused")
+    except engine.Problem:
+        pass
+    argv = engine.analyze_argv(plate, "jgcamp8s", "x", skip_start=20)
+    assert argv[-2:] == ["--skip-start", "20"]
+    assert "--skip-start" not in engine.analyze_argv(plate, "jgcamp8s", "x", dry_run=True, skip_start=20)
+    # The copies open as a folder of their own, and begin with the plate map of the whole movies.
+    (plate / "RESULTS").mkdir()
+    (plate / "RESULTS" / engine.GROUPS_FILE).write_text(json.dumps(
+        {"kind": "wells", "layers": [{"name": "Genotype", "groups": {"WT": ["B02"]}}], "plate": {"batch": "b1"},
+         "results": {"Genotype": {"workbook": "gone.xlsx"}}}))
+    info = engine.folder_info(str(out))
+    assert info["trimmed"] == 20 and info["whole"] == str(plate) and info["movies"] == 0
+    m = engine.load_map(out, "wells")
+    assert m["layers"] == [{"name": "Genotype", "groups": {"WT": ["B02"]}}] and m["plate"]["batch"] == "b1" and m["results"] == {}
+    try:
+        engine.start(str(out), "jgcamp8s", "x", skip_start=10)
+        raise AssertionError("leaving out the start twice must be refused")
+    except engine.Problem as exc:
+        assert "already" in str(exc)
+
+    # The small movie of such a copy begins where its traces begin.
+    from PIL import Image
+    import io
+    shifts = [(0, 0), (3, -2), (-2, 4), (0, 0), (5, 1), (-4, -3), (1, 1), (0, 0)] * 3
+    _plate, plane0, _base = fake_recording(shifts, 1)
+    ops = np.load(plane0 / "ops.npy", allow_pickle=True).item()
+    ops.update(nframes=len(shifts) - 5, trimmed_start_frames=5)
+    np.save(plane0 / "ops.npy", ops)
+    made = movie.build(plane0)
+    head, raw = movie.read_header(made), made.read_bytes()
+
+    def frame(k, which):
+        a, b = head["offsets"][2 * k + which], head["offsets"][2 * k + which + 1]
+        return np.asarray(Image.open(io.BytesIO(raw[head["data_start"] + a:head["data_start"] + b])), float)
+    bright = len(shifts) // 2 - 5            # the one bright frame, counted from the new start
+    assert head["frames"] == len(shifts) - 5 and head["lined_up"]
+    assert frame(bright, 1).max() > 100 and frame(bright - 1, 1).max() < 40 and frame(bright + 1, 1).max() < 40
+    peaks = {np.unravel_index(frame(k, 0).argmax(), (48, 48)) for k in range(head["frames"])}
+    assert all(abs(y - 20) <= 1 and abs(x - 28) <= 1 for y, x in peaks), peaks
+
+
+def test_suggest_seconds():
+    """Where a burst of firing at the start of a movie ends, from the firing times alone."""
+    rng = np.random.default_rng(3)
+    usual = rng.uniform(0, 180, 360)                                # 2 firings a second, all movie long
+    assert engine.fade_end(usual, 180) is None, "a movie that fires evenly has nothing to leave out"
+    assert engine.fade_end(np.r_[usual, rng.uniform(0, 12, 300)], 180) in (11.0, 12.0)
+    assert engine.fade_end(np.r_[usual, rng.uniform(0, 25, 600)], 180) in (23.0, 24.0, 25.0)
+    assert engine.fade_end(np.r_[usual, rng.uniform(0, 12, 300)], 60) is None, "too short to judge"
+    assert engine.fade_end([], 180) is None and engine.fade_end(rng.uniform(0, 5, 10), 180) is None
+    quiet_then_busy = rng.uniform(60, 180, 500)                     # more firing later is not a start burst
+    assert engine.fade_end(quiet_then_busy, 180) is None
+    # A folder of six 3-minute movies: four start with a burst that is over by 12 s, one by
+    # 40 s (the odd one out), one has none.
+    ends = [12, 12, 12, 12, 40, None]
+    movies = {f"B0{i}": {"event_times": usual if e is None else np.r_[usual, rng.uniform(0, e, 40 * e)],
+                         "dff": np.zeros((3, 1800)), "fps": 10.0} for i, e in enumerate(ends, 2)}
+    real = engine.plate_books, engine.viewer_data
+    try:
+        engine.plate_books = lambda folder: {rid: TMP / rid / "x.xlsx" for rid in movies}
+        engine.viewer_data = lambda plane0: movies[Path(plane0).name]
+        sug = engine.suggest_skip(str(TMP))
+        assert sug["judged"] == 6 and sug["with_burst"] == 5 and sug["seconds"] == 40, sug   # few movies: cover them all
+        assert "5 of 6 movies" in sug["words"] and "40 seconds" in sug["words"]
+        for m_ in list(movies)[4:]:
+            del movies[m_]
+        sug = engine.suggest_skip(str(TMP))
+        assert sug["seconds"] == 15 and "4 of 4" in sug["words"], sug       # 12 s, a margin, rounded up to 5
+        movies.clear()
+        movies["B02"] = {"event_times": usual, "dff": np.zeros((3, 1800)), "fps": 10.0}
+        sug = engine.suggest_skip(str(TMP))
+        assert sug["seconds"] is None and "nothing to leave out" in sug["words"]
+    finally:
+        engine.plate_books, engine.viewer_data = real
+    try:
+        engine.suggest_skip(str(TMP / "fade plate" / "fade plate (first 20 s left out)"))
+        raise AssertionError("a folder with its start already left out has nothing to suggest")
+    except engine.Problem:
+        pass
+
+
+def test_paired_and_slides():
+    """Comparisons where every sample has a partner (plates; before and after), and reading a
+    plate comparison workbook back into graphs for slides."""
+    import openpyxl
+    from scipy import stats
+    import figures
+    import paired_compare as pc
+    st = pc.paired([1, 2, 3], [2, 4, 7])
+    assert st["n"] == 3 and st["up"] == 3 and st["down"] == 0 and abs(st["diff"] - 7 / 3) < 1e-5, st
+    assert abs(st["p"] - stats.ttest_rel([2, 4, 7], [1, 2, 3]).pvalue) < 1e-7 and 0.11 < st["p"] < 0.13
+    assert abs(pc.paired([2, 4, 7], [1, 2, 3])["diff"] + 7 / 3) < 1e-5            # difference = second - first
+    two = pc.paired([1, 2], [3, 1])
+    assert two["p"] is None and "at least 3" in two["why"] and (two["up"], two["down"]) == (1, 1)
+    same = pc.paired([1, 2, 3], [2, 3, 4])
+    assert same["p"] is None and "same" in same["why"] and same["up"] == 3
+    noise = pc.paired([0.1 + 0.2, 0.3, 0.3], [0.3, 0.3, 0.1 + 0.2])
+    assert noise["p"] is None, "rounding noise must not be tested as if it were a difference"
+    assert pc.paired([], [])["n"] == 0 and pc.clean(float("nan")) is None
+
+    book = TMP / "a comparison.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Key Numbers"
+    f = "=AVERAGE(B4:D4)"
+    for row in (["Group", "WT  (n = 3 wells)", None, None, None, None, "KCNT1  (n = 3 wells)", None, None, None, None, None],
+                ["Measure", "B02", "B03", "B04", "WT mean", "WT sd", "C02", "C03", "C04", "KCNT1 mean", "KCNT1 sd", "What it means"],
+                ["HOW MANY"],
+                ["Percent active", 0.5, 0.6, 0.7, f, f, 0.2, 0.3, 0.25, f, f, "words"],
+                ["Togetherness", 0.4, 0.5, 0.45, f, f, 0.1, "n/a", 0.05, f, f, "words"],
+                ["...as a p-value", 0.01, 0.02, 0.03, f, f, 0.5, 0.6, 0.7, f, f, "words"],
+                ["Cell teams", "underpowered", "underpowered", "underpowered", "", "", "underpowered", "underpowered", "underpowered"],
+                [None],
+                ["A note under the table", 1, 2, 3]):
+        ws.append(row)
+    for c in range(2, 10):
+        ws.cell(4, c).number_format = "0%"
+    wb.save(book)
+    t = figures.read_key_numbers(book)
+    assert t["groups"] == {"WT": ["B02", "B03", "B04"], "KCNT1": ["C02", "C03", "C04"]}, t["groups"]
+    assert [r["measure"] for r in t["rows"]] == ["Percent active", "Togetherness", "...as a p-value"]
+    assert t["rows"][0]["pct"] and t["rows"][0]["values"]["B02"] == 50.0 and t["rows"][1]["values"]["C03"] is None
+    figs = figures.from_workbook(book)
+    assert [g["title"] for g in figs] == ["Percent active", "Togetherness"]           # a p-value is not drawn
+    assert abs(figs[0]["p"] - stats.ttest_ind([50, 60, 70], [20, 30, 25], equal_var=False).pvalue) < 1e-9
+    assert figs[1]["p"] is None and "fewer than 3" in figs[1]["why"] and figs[1]["groups"][1]["values"] == [0.1, 0.05]
+    assert figures.width_of(figs[0]) == 1.0 and figures.safe("How / often?") == "How_often"
+    engine.remember_folder(TMP)
+    listed = engine.slide_list(str(book))
+    assert [g["title"] for g in listed["graphs"]] == ["Percent active", "Togetherness"] and listed["graphs"][0]["headline"]
+    for bad in (str(TMP / "nothing.xlsx"), str(TMP / "app_state.json"), str(Path(tempfile.gettempdir()) / "elsewhere.xlsx")):
+        try:
+            engine.slide_list(bad)
+            raise AssertionError(f"{bad} must not be read")
+        except engine.Problem:
+            pass
+    for call in (lambda: engine.across([], "Genotype"), lambda: engine.across([str(TMP)], "Genotype"),
+                 lambda: engine.change(str(TMP), str(TMP)), lambda: engine.slides(str(book), [])):
+        try:
+            call()
+            raise AssertionError("must be refused with words a person can act on")
+        except engine.Problem:
+            pass
+    assert engine.file_name('a/b: "c" | d') == "a b c d" and engine.paired_info()["folders"] == []
+    for bad in ([], [{"folder": str(TMP)}], [{"folder": str(TMP)}, {"folder": str(TMP)}],
+                [{"folder": str(TMP / f"p{i}")} for i in range(engine.SERIES_MAX + 1)]):
+        try:
+            engine.series(bad)
+            raise AssertionError("must be refused with words a person can act on")
+        except engine.Problem:
+            pass
+
+    # An install made before 0.2 has no PowerPoint writer: it is added once, and if that
+    # cannot be done the pictures are still handed over, with words about the file.
+    real_run, calls = engine.run_tool, []
+
+    class Done:
+        def __init__(self, code, out=""):
+            self.returncode, self.stdout, self.stderr = code, out, ""
+
+    def fake(pip_works):
+        def run(argv, **kw):
+            argv = [str(a) for a in argv]
+            calls.append(argv)
+            if "pip" in argv:
+                return Done(0 if pip_works else 1)
+            have = pip_works and any("pip" in c for c in calls)
+            return Done(0, "SLIDES_JSON " + json.dumps(
+                {"files": [], "folder": "x", "graphs": 1, **({"pptx": "x/a.pptx"} if have else {"pptx_missing": True})}))
+        return run
+    try:
+        engine.run_tool = fake(False)
+        res = engine.slides(str(book), [1], 1, False, "", True, True)
+        assert "PowerPoint" in res["pptx_problem"] and "internet" in res["pptx_problem"] and "pptx" not in res
+        assert "--pptx" in calls[0] and "--paper" in calls[0] and f"python-pptx=={figures.PPTX_PIN}" in calls[1]
+        calls.clear()
+        engine.run_tool = fake(True)
+        res = engine.slides(str(book), [1], 1, False, "", True)
+        assert res["pptx"] == "x/a.pptx" and "pptx_problem" not in res and len(calls) == 3 and "--paper" not in calls[0]
+        calls.clear()
+        engine.slides(str(book), [1])
+        assert "--pptx" not in calls[0] and len(calls) == 1
+    finally:
+        engine.run_tool = real_run
+
+
+def real_extras(copy: Path) -> None:
+    """With a real install: the start left out, whole folders compared, slide pictures."""
+    import shutil
+    import openpyxl
+    from PIL import Image
+    import figures
+    info = engine.folder_info(REAL_FOLDER)          # the sensor and settings the folder was analyzed with
+    recs = sorted(p.parent.parent.parent.name for p in copy.glob("*/suite2p/plane0/F.npy"))[:2]
+    small = copy.parent / "small plate"
+    for rid in recs:
+        shutil.copytree(copy / rid, small / rid)
+    engine.folder_info(str(small))
+    engine.start(str(small), info["sensor"], info["profile"], skip_start=10)
+    for _ in range(900):
+        st = engine.run_status(str(small))
+        if st["state"] != "running":
+            break
+        time.sleep(1)
+    assert st["state"] == "ended" and st["outcome"] == "all" and st["ok"] == len(recs), st.get("details")
+    cut = Path(st["results_folder"])
+    assert cut.parent == small and engine.folder_info(str(cut))["trimmed"] == 10
+    for rid in recs:
+        whole, less = engine.firings(str(small), rid), engine.firings(str(cut), rid)
+        assert less["exact"], f"{rid}: firing times of the shortened movie do not agree with its workbook"
+        assert abs(whole["seconds"] - less["seconds"] - 10) < 0.2, (whole["seconds"], less["seconds"])
+        late = sum(1 for c in whole["cells"] for t in c["times"] if t >= 10)
+        now = sum(len(c["times"]) for c in less["cells"])
+        assert abs(now - late) <= max(10, 0.1 * late), f"{rid}: {now} firings without the start, {late} expected"
+    assert (small / recs[0] / "suite2p" / "plane0" / f"{recs[0]}_metrics.xlsx").is_file(), "the whole movie's result must stay"
+
+    twin = copy.parent / (copy.name + " twin")
+    shutil.copytree(copy, twin)
+    engine.folder_info(str(twin))
+    table = figures.read_key_numbers(engine.comparison_files(copy, "wells"))
+    names = list(table["groups"])
+    res = engine.across([str(copy), str(twin)], "genotype")
+    assert res["plates"] == [copy.name, twin.name] and res["groups"] == names and Path(res["workbook"]).is_file()
+    assert Path(res["folder"]).parent == engine.paired_root(), "the tests must not write into the install"
+    for g in res["headline"]:
+        row = next(r for r in table["rows"] if r["measure"] == g["measure"])
+        for name in names:
+            vals = [row["values"][w] for w in table["groups"][name] if row["values"][w] is not None]
+            got = g["means"][copy.name][name]
+            assert (got is None and not vals) or abs(got - np.mean(vals)) <= 1e-4 * max(1, abs(got)), (g["measure"], name)
+        t0 = g["pairs"][0]
+        assert t0["p"] is None and t0["n"] in (0, 2) and engine.png_file(g["file"]).startswith(b"\x89PNG")
+    for bad in ([str(copy)], [str(copy), str(twin), "nope"]):
+        try:
+            engine.across(bad, "Genotype" if len(bad) == 1 else "No such label")
+            raise AssertionError("must be refused")
+        except engine.Problem:
+            pass
+    ch = engine.change(str(small), str(cut))
+    assert ch["wells"] == recs and ch["groups"] == ["All wells"] and any("same part of their movies" in w for w in ch["warnings"])
+    assert Path(ch["folder"]).parent == cut / "RESULTS" / "before and after"
+    assert all(s["n"] <= len(recs) and s["p"] is None for g in ch["headline"] for s in g["groups"])
+    assert len(engine.paired_info()["plates"]) == 1 and len(engine.paired_info()["change"]) == 1
+    assert [q["label"] for q in ch["points"]] == ["Before", "After"]
+    assert "Per time point" not in openpyxl.load_workbook(ch["workbook"]).sheetnames
+
+    # A series: the same wells at three time points. The test is the first against the last.
+    later = copy.parent / "small plate later"
+    shutil.copytree(small, later, ignore=shutil.ignore_patterns("* left out)", "RESULTS"))
+    engine.folder_info(str(later))
+    ser = engine.series([{"folder": str(small), "label": "Day 1"}, {"folder": str(cut)},
+                         {"folder": str(later), "label": " Day 9 "}])
+    assert [q["label"] for q in ser["points"]] == ["Day 1", "Time 2", "Day 9"] and ser["wells"] == recs
+    assert Path(ser["folder"]).parent == later / "RESULTS" / "before and after"
+    wb = openpyxl.load_workbook(ser["workbook"])
+    assert "Per time point" in wb.sheetnames and [c.value for c in wb["Per well"][1]][3:] == ["Day 1", "Time 2", "Day 9", "Change"]
+    for g in ser["headline"]:
+        for s_ in g["groups"]:
+            assert len(s_["means"]) == 3 and s_["means"][0] == s_["mean_a"] and s_["means"][2] == s_["mean_b"]
+            assert s_["diff"] is None or abs(s_["diff"]) < 1e-9, "the same movie at the first and the last time point"
+    assert len(engine.paired_info()["change"]) == 2
+    try:
+        engine.series([{"folder": str(small), "label": "a"}, {"folder": str(later), "label": "A"},
+                       {"folder": str(small)}])
+        raise AssertionError("a folder may be one time point only")
+    except engine.Problem:
+        pass
+
+    sug = engine.suggest_skip(str(small))
+    assert sug["words"] and (sug["seconds"] is None or 5 <= sug["seconds"] <= 60) and sug["judged"] <= len(recs)
+
+    book = engine.comparison_files(copy, "wells")
+    listed = engine.slide_list(str(book))
+    assert len(listed["graphs"]) == len(list((book.parent / f"{copy.name}_graphs").glob("[0-9]*.png"))), "the slide list must hold exactly the graphs of the comparison"
+    one = engine.slides(str(book), [g["n"] for g in listed["graphs"] if g["headline"]][:2], 1, False, "")
+    three = engine.slides(res["figures"], [1, 2, 3], 3, True, "A heading")
+    assert len(one["files"]) == 2 and len(three["files"]) == 1
+    for f, clear in ((one["files"][0], False), (three["files"][0], True)):
+        im = Image.open(f).convert("RGBA")
+        assert im.size == (1920, 1080) and (im.getpixel((2, 2))[3] == 0) == clear, (f, im.size)
+    assert "pptx" not in one and "paper" not in one
+    import zipfile
+    deck = engine.slides(ser["figures"], [1, 2, 3], 2, False, "Three <time> points & more", True, True)
+    assert not deck.get("pptx_problem"), deck.get("pptx_problem")
+    with zipfile.ZipFile(deck["pptx"]) as z:
+        names = z.namelist()
+        slide = z.read("ppt/slides/slide1.xml").decode("utf-8")
+        note = z.read("ppt/notesSlides/notesSlide1.xml").decode("utf-8")
+    assert sum(n.startswith("ppt/slides/slide") and n.endswith(".xml") for n in names) == len(deck["files"]) == 2
+    assert "Three &lt;time&gt; points &amp; more" in slide, "the heading must be text that can be edited"
+    assert "Day 1" in note and "Day 9" in note, "the notes say what each graph compared"
+    assert Path(deck["pptx"]).parent == Path(deck["folder"]) and len(deck["paper"]) == 6
+    for f in deck["paper"]:
+        head = Path(f).read_bytes()[:400]
+        assert head.startswith(b"%PDF") if f.endswith(".pdf") else b"<svg" in head, f
+    assert "<text" in Path(deck["paper"][1]).read_text(encoding="utf-8"), "text in an SVG must stay text"
+    again = engine.slides(ser["figures"], [1], 1, False, "", False, False)
+    assert "pptx" not in again and not list(Path(again["folder"]).glob("*.pptx")), "an old PowerPoint file must not linger"
+    print(f"  real folder: start left out on {len(recs)} recordings; plates, before/after and a series compared; "
+          "slide pictures, a PowerPoint file and PDF/SVG figures made")
 
 
 def test_windows_program():
@@ -619,16 +984,42 @@ def test_real_folder():
     info = engine.compare_info(str(copy))
     assert set(info["results"]) == {"Genotype", "Genotype | Coating = first"} and info["by"] == "Genotype"
     assert info["plate"]["notes"] == "a test" and info["result"]["key"] == "Genotype | Coating = first"
-    assert [m_["name"] for m_ in engine.other_maps(REAL_FOLDER)] == [copy.name]
+    others = [m_["path"] for m_ in engine.other_maps(REAL_FOLDER)]
+    assert str(copy) in others and str(engine.clean_path(REAL_FOLDER)) not in others, others
     old = engine.compare(str(copy), {"a": by_row[f"row {info['rows'][0]}"], "b": by_row[f"row {info['rows'][1]}"]})
     assert old["names"] == ["a", "b"] and old["by"] == "Genotype"                # the older call still works
     page = Path(engine.report(str(copy))["path"]).read_text(encoding="utf-8")
     assert "What is in each well" in page and "How clumped the cells are" in page and "Cells in clumps" in page
-    print(f"  real folder: clumping on {len(measured)} recordings; comparisons by label and within one group")
+    # A well left out on purpose: gone from the comparison, named in the notes, still in the map.
+    gone = by_row[f"row {info['rows'][0]}"][0]
+    if all(len(ws) >= 2 for ws in by_row.values()):
+        less = engine.compare(str(copy), None, layers, "Genotype", None, None, {gone: "out of focus"})
+        assert less["counts"] == [len(by_row[f"row {info['rows'][0]}"]) - 1, len(by_row[f"row {info['rows'][1]}"])]
+        assert less["excluded"] == {gone: "out of focus"}
+        wb = openpyxl.load_workbook(less["workbook"])
+        assert gone not in [c.value for c in wb["Key Numbers"][2]], "a left-out well must not be in the table"
+        notes = {str(r[0].value): str(r[1].value) for r in wb["Notes"].iter_rows() if r[0].value}
+        assert f"{gone} (out of focus)" in notes["Left out on purpose"]
+        summ = engine.plate_summary(copy)
+        assert summ["excluded"] == {gone: "out of focus"} and engine.compare_info(str(copy))["excluded"] == {gone: "out of focus"}
+        assert gone not in [w for ws in engine._groups_of(summ, "Genotype", None).values() for w in ws]
+        assert gone in engine.load_map(copy, "wells")["layers"][0]["groups"][f"row {info['rows'][0]}"]
+        assert "Left out of every comparison on purpose" in Path(engine.report(str(copy))["path"]).read_text(encoding="utf-8")
+        try:
+            engine.compare(str(copy), None, layers, "Genotype", None, None,
+                           {w: "x" for w in by_row[f"row {info['rows'][0]}"]})
+            raise AssertionError("a comparison with one group emptied must be refused")
+        except engine.Problem:
+            pass
+        back = engine.compare(str(copy), None, layers, "Genotype", None, None, {})
+        assert back["excluded"] == {} and back["counts"] == [len(ws) for ws in by_row.values()]
+    print(f"  real folder: clumping on {len(measured)} recordings; comparisons by label and within one group; a well left out")
+    real_extras(copy)
 
 
 if __name__ == "__main__":
     tests = [test_check_and_progress, test_outline, test_groups_and_paths, test_plate_map, test_clumping,
+             test_start_left_out, test_suggest_seconds, test_paired_and_slides,
              test_server, test_movie, test_cautions_pictures_report_queue, test_windows_program]
     if REAL_FOLDER:
         tests.append(test_real_folder)

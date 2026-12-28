@@ -121,7 +121,12 @@ build_env suite2p 3.11 -- \
 build_env cascade 3.10 "numpy=1.26.4" "h5py=3.16.0" ruamel.yaml matplotlib-base -- \
   "tensorflow==2.15.1" "scipy==1.15.3"
 build_env analysis 3.10 "numpy=2.2.5" "pandas=2.3.3" "matplotlib=3.10.9" \
-  "openpyxl=3.1.5" "jinja2=3.1.6" ruamel.yaml -- "scipy==1.15.3"
+  "openpyxl=3.1.5" "jinja2=3.1.6" ruamel.yaml -- "scipy==1.15.3" "python-pptx==1.0.2"
+# python-pptx (writes PowerPoint files) was added in version 0.2: an analysis environment
+# built by an older installer does not have it yet.
+"$(env_py analysis)" -c "import pptx" >/dev/null 2>&1 \
+  || "$(env_py analysis)" -m pip install -q --no-input "python-pptx==1.0.2" \
+  || die "Could not add the PowerPoint writer to the analysis environment. Check the internet connection and run this again."
 build_env gui 3.11 -- \
   "streamlit==1.63.0" "pandas==3.0.5" "openpyxl==3.1.5" "numpy==2.4.6" \
   "scipy==1.17.1" "tifffile==2026.3.3"

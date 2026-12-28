@@ -40,7 +40,7 @@ os.environ["PYTHONIOENCODING"] = "utf-8"
 EXPECTED = {
     "suite2p": {"suite2p": "1.0.0.1", "cellpose": "4.1.1", "torch": "2.11.0", "numpy": "1.26.4"},
     "cascade": {"tensorflow": "2.15.1", "numpy": "1.26.4"},
-    "analysis": {"numpy": "2.2.5", "pandas": "2.3.3", "scipy": "1.15.3"},
+    "analysis": {"numpy": "2.2.5", "pandas": "2.3.3", "scipy": "1.15.3", "pptx": "1.0.2"},
     "gui": {"streamlit": "1.63.0"},
 }
 
