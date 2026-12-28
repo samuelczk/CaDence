@@ -11,7 +11,7 @@ and the other way round.
 | `engine.py` | Everything the app can do, as plain functions (open a folder, check it, start and stop a run, read results, compare groups, cell settings). No web code. Raises `Problem` for things the person can fix. |
 | `server.py` | A small web server on this computer only (127.0.0.1) that hands the engine's functions to the window. Uses only what Python ships with: a freshly built `gui` environment has no web-server package (the first real setup, 2026-12-27, showed `tornado` is not there). |
 | `movie.py` | Makes a small copy of a recording's movie for playing it under the outlines: reads the raw `.tif` files again, lines the frames up as the cell finding did, and keeps two small pictures per frame ("as filmed" and "only what changes") in `plane0/viewer_movie.bin`. Made on the first Play; safe to delete. |
-| `plate_report.py` | The one-page report (`RESULTS/<folder>_report.html`): plate map, comparison graphs, every recording with its cautions. One file with everything inside, so it can be e-mailed or printed to PDF. It only repeats numbers from the workbooks. |
+| `plate_report.py` | The one-page report (`RESULTS/<folder>_report.html`): the plate's details, one small plate per label of the plate map, comparison graphs, how clumped the groups are, every recording with its cautions. One file with everything inside, so it can be e-mailed or printed to PDF. It only repeats numbers from the workbooks and from `RESULTS/clumping`. |
 | `queue_runner.py` | Works through the waiting list (`<install>/app_queue.json`): starts the next folder when no analysis is running, also while the window is closed. |
 | `web/` | The screens: `index.html`, `app.css`, `app.js`. Hand-written, no libraries, nothing loaded from the internet. |
 | `mac/main.swift` | The Mac window. First open: runs `install/install_mac.sh` behind a progress bar. Every open: starts `server.py` and shows it. |
@@ -30,6 +30,16 @@ firing times and the pair-by-pair togetherness scores for the cell viewer with t
 pipeline's own functions, and checks them against the workbook (firing counts and each
 cell's average togetherness must agree, or the screen says so).
 
+`tools/clumping.py` (2026-12-28) measures how clumped the cells are, from each recording's
+average picture. Run on a folder it writes `RESULTS/clumping/` (`clumping.json`, one red
+overlay and one see-through mask per recording, a contact sheet); with `--into <workbook>`
+it also adds the clumping rows, tests, graphs and notes to a comparison workbook. Its
+measuring part needs only numpy and scipy, so the engine imports it directly (`gui`
+environment) for the check of one picture; the folder run goes through the `analysis`
+environment. It is the lab's `tools/clumping.py` with the same settings: on ten recordings
+both gave identical masks and numbers (2026-12-28). A change of the settings there has to be
+copied here, with `VERSION` raised so kept results are measured again.
+
 ## What the screens do
 
 - **Analyze my movies**: check a folder, start, stop, continue; progress per movie with the
@@ -41,8 +51,25 @@ cell's average togetherness must agree, or the screen says so).
   trace, all cells at once, the movie playing under the outlines, lines between cells that
   fire together, and plain-word cautions (too few active cells, no cells, short movie, dark
   frames left out, pixel size taken from the cell setting, many more firings in the first
-  30 seconds). Every picture can be saved to `RESULTS/pictures/`.
-- **Compare my groups**: groups by plate map, graphs, the Excel file, and the report.
+  30 seconds). Every picture can be saved to `RESULTS/pictures/`. **Clumping**: a "cells in
+  clumps" number per recording (a tile, a column, a way to colour the plate) and a "mark the
+  clumps" box that lays the red patches over the picture. The plate view also shows each
+  well's group as a coloured stripe.
+- **Compare my groups**: a plate map with up to six **labels** (Genotype, Coating,
+  Treatment, ...), each sorting the wells into up to four groups, plus optional details of
+  the plate (filming date, batch, days in culture, notes). A comparison takes the groups of
+  one label on every well, or only on the wells of one group of another label. The map is
+  saved as it is edited (`RESULTS/_app_groups.json`, which an older app can still read) and
+  can be copied from another plate. The first label on every well writes
+  `RESULTS/<folder>_plate_comparison.xlsx` as before; every other comparison gets its own
+  folder under `RESULTS/comparisons/`, so none replaces another. Each comparison also gets
+  the clumping rows and a "Compared by / Plate map / Plate" block in the workbook's Notes.
+- **Check before filming** (under Tools): one picture or a few seconds of movie of a well
+  -> the share of its cells in clumps, the clumps marked on the picture, and a plot of that
+  number against the recordings already analyzed at the same magnification (their share of
+  firing cells, togetherness, or cells found). There is deliberately **no built-in pass
+  mark**; the person can type their own limit, kept in `app_state.json`. The pixel size is
+  read from the TIF, else asked for; never guessed.
 - **Cell settings**: built-in and own settings, with a preview of the outlines.
 
 Cautions state facts already in the results; none of them changes a number. The lines
@@ -150,6 +177,14 @@ and it is what lets several people share one install.)
 - **Windows.** The engine, server and screens are the same on Windows; what is missing is
   the window program and the first-open setup around `install/install_windows.ps1`. It has
   to be built and tried on a Windows PC.
+- **Check before filming on real stills.** Tried on single frames and short movies made
+  from the average pictures of four real recordings with camera-like noise added (within
+  1 to 4 percentage points of the whole-movie number); not yet on a picture taken at the
+  microscope before filming. A dropped file still opens its folder, not the check.
+- **Clumping on a well's edge.** A bright well edge counts as a clump. The screens say so
+  and show the patches, but nothing masks the edge out.
+- **Clumping at 20X.** The measure was tuned on 10X pictures; at 20X fibre bundles and big
+  neurons get called clumps (the lab's own finding). Help says so; nothing corrects for it.
 - **Signing.** The Mac app is signed "ad hoc". A Mac that downloaded it shows a warning,
   and the person has to allow it once in System Settings > Privacy & Security. Removing the
   warning needs an Apple Developer ID.

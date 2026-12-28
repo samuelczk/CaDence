@@ -2,8 +2,8 @@
 
 Run with the `gui` environment's Python:   python tests/test_app.py
 Covers: reading the folder check and a run's log into words, the outline of a cell, group
-names, which files the app may show, and that the server answers only this computer and
-only the window that holds the key.
+names, the plate map with several labels, how clumped a picture is, which files the app may
+show, and that the server answers only this computer and only the window that holds the key.
 
 Optional, on a machine with a real install: set CNP_APP_TEST_FOLDER to an already analyzed
 folder (for example the example movies) and CNP_CONDA_BASE to the install's conda folder;
@@ -333,6 +333,114 @@ def test_cautions_pictures_report_queue():
         pass
 
 
+def test_plate_map():
+    """The plate map with several labels: tidying, what gets compared, where its files go,
+    and that a map saved by the older app (one set of groups) still opens."""
+    layers = engine.tidy_layers([
+        {"name": " Genotype ", "groups": {"WT": ["B02", "B03", "B02"], "wt ": ["B04"], "KCNT1": ["C02", "B03"], "": ["D02"]}},
+        {"name": "genotype", "groups": {"x": ["B02"]}},
+        {"name": "", "groups": {}}, "junk"])
+    assert [x["name"] for x in layers] == ["Genotype", "genotype (2)", "Label 3", "Label 4"]
+    assert layers[0]["groups"] == {"WT": ["B02", "B03", "B04"], "KCNT1": ["C02"]}, layers[0]     # a well is in one group only
+    assert len(engine.tidy_layers([{"name": f"L{i}"} for i in range(20)])) == engine.MAP_LAYERS_MAX
+    two = engine.tidy_layers([{"name": "Genotype", "groups": {"WT": ["B02"], "KCNT1": ["C02"]}},
+                              {"name": "Coating", "groups": {"PDL": ["B02", "C02"]}}])
+    assert engine.tidy_only({"layer": "Coating", "value": "PDL"}, two, "Genotype") == {"layer": "Coating", "value": "PDL"}
+    for bad in ({"layer": "Coating", "value": "nope"}, {"layer": "Genotype", "value": "WT"}, {"layer": "x"}, "PDL", None):
+        assert engine.tidy_only(bad, two, "Genotype") is None, bad
+    assert engine.compare_key("Genotype", None) == "Genotype"
+    assert engine.compare_key("Genotype", {"layer": "Coating", "value": "PDL"}) == "Genotype | Coating = PDL"
+    plate = TMP / "map plate"
+    usual = engine.comparison_files(plate, "wells")
+    other = engine.comparison_files(plate, "wells", "Genotype | Coating = PDL/../x")
+    assert usual == plate / "RESULTS" / "map plate_plate_comparison.xlsx"
+    assert other.parent.parent == plate / "RESULTS" / "comparisons" and other.name == usual.name, other
+    assert engine.comparison_files(plate, "names").name == "group_comparison.xlsx"
+    assert engine.tidy_plate({"filmed": " 2026-01-02 ", "notes": "a\n b", "evil": "x"}) \
+        == {"filmed": "2026-01-02", "batch": "", "age": "", "notes": "a b"}
+
+    (plate / "RESULTS").mkdir(parents=True)
+    saved = plate / "RESULTS" / engine.GROUPS_FILE
+    old_result = {"workbook": "w.xlsx", "names": ["WT", "KCNT1"], "counts": [1, 1], "made": "x"}
+    saved.write_text(json.dumps({"kind": "wells", "groups": {"WT": ["B02"], "KCNT1": ["C02"]}, "result": old_result}))
+    m = engine.load_map(plate, "wells")                    # as the app wrote it before 2026-12-28
+    assert m["layers"] == [{"name": "Group", "groups": {"WT": ["B02"], "KCNT1": ["C02"]}}] and m["results"] == {"Group": old_result}
+    assert engine.load_map(plate, "names")["layers"] == []                 # saved for another kind of folder
+    m["layers"] = two
+    m["results"] = {"Genotype": dict(old_result, by="Genotype"), "Gone | a = b": dict(old_result, by="Gone")}
+    m["plate"] = engine.tidy_plate({"batch": "diff 3"})
+    engine.write_map(plate, "wells", m)
+    back = json.loads(saved.read_text())
+    assert back["groups"] == two[0]["groups"] and back["result"]["by"] == "Genotype"       # still readable by an older app
+    again = engine.load_map(plate, "wells")
+    assert again["layers"] == two and list(again["results"]) == ["Genotype"] and again["plate"]["batch"] == "diff 3"
+    notes = dict(engine.map_notes(again, "Genotype", {"layer": "Coating", "value": "PDL"}))
+    assert notes["Compared by"] == "Genotype" and "Coating is PDL" in notes["Only the wells where"]
+    assert notes["Plate map: Coating"] == "PDL: B02, C02" and notes["Plate: batch or differentiation"] == "diff 3"
+    assert all("=" not in k for k in notes), notes                         # they travel as KEY=TEXT
+
+    recs = [{"id": w, "well": w, "analyzed": True, "warnings": [],
+             "tiles": [{"label": x, "value": "1"} for x in "abcde"]} for w in ("B02", "C02")]
+    info = {"kind": "wells", "wells": ["B02", "C02"], "rows": ["B", "C"], "cols": ["02"], "layers": two,
+            "colours": engine.GROUP_COLOURS, "plate": again["plate"], "plate_fields": engine.PLATE_FIELDS, "result": None}
+    clump = {"recordings": {"B02": {"used": True, "clumped": 41.6}, "C02": {"used": False, "clumped": None}}}
+    page = plate_report.build(plate, recs, info, {}, "0.0", clump)
+    assert "What is in each well" in page and "Coating" in page and "diff 3" in page and "not been compared yet" in page
+    assert "Cells in clumps" in page and "42%" in page and "<script" not in page
+
+
+def test_clumping():
+    """How clumped a picture is: scattered single cells are not a clump, a packed patch is;
+    and the check of one picture before filming."""
+    import clumping
+    import tifffile
+    from PIL import Image
+    um, rng = 1.3656, np.random.default_rng(3)
+    yy, xx = np.mgrid[0:512, 0:512]
+    blob = lambda y, x: 900 * np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2 * 3.5 ** 2))
+    alone = sum(blob(y, x) for y in range(40, 512, 110) for x in range(40, 512, 110))       # 25 cells, 150 um apart
+    patch = sum(blob(y, x) for y in range(300, 400, 11) for x in range(300, 400, 11))       # ~80 cells in 135 x 135 um
+    noisy = lambda img: rng.poisson(200 + img).astype(np.float64)
+    _, mask, raw = clumping.measure_picture(noisy(alone), um)
+    vals = clumping.pooled([raw])
+    assert raw["n_clumps"] == 0 and not mask.any() and vals[clumping.MEASURES[0]] == 0, raw
+    assert 1 < vals[clumping.MEASURES[2]] < 15, vals                        # the cells themselves were seen
+    _, mask, raw = clumping.measure_picture(noisy(alone + patch), um)
+    vals = clumping.pooled([raw])
+    assert raw["n_clumps"] == 1 and mask[350, 350] and not mask[40, 40], raw
+    assert 50 < vals[clumping.MEASURES[0]] < 98, vals                       # most, not all, of the cells are in it
+    assert clumping.mask_image(mask).shape == (512, 512, 4) and clumping.clean(float("nan")) is None
+
+    engine.remember_folder(TMP)
+    tif, png, movie_tif = TMP / "still.tif", TMP / "still.png", TMP / "short movie.tif"
+    tifffile.imwrite(tif, noisy(alone + patch).astype(np.uint16))
+    tifffile.imwrite(movie_tif, np.stack([noisy(alone + patch) for _ in range(6)]).astype(np.uint16))
+    Image.fromarray(np.clip(noisy(alone + patch) / 5, 0, 255).astype(np.uint8)).save(png)
+    need = engine.clump_check(str(tif))
+    assert need["need_pixel_size"] and need["name"] == "still.tif"         # never guessed
+    for path, frames in ((tif, 1), (movie_tif, 6), (png, 1)):
+        r = engine.clump_check(str(path), um)
+        assert r["frames_used"] == frames and r["clumps"] == 1 and 50 < r["clumped"] < 98, (path.name, r["clumped"])
+        assert r["picture"].startswith("data:image/png;base64,") and r["mask"].startswith("data:image/png;base64,")
+        assert r["um_per_px"] == um and r["field_um"] == [699, 699] and r["context"] == []
+    for bad, um_ in ((TMP / "nothing.tif", um), (TMP / "app_state.json", um), (tif, "0"), (tif, "abc")):
+        try:
+            out = engine.clump_check(str(bad), um_)
+            assert out.get("need_pixel_size"), "a bad pixel size must be asked for again"
+        except engine.Problem:
+            pass
+    (TMP / "tiny.png").write_bytes(b"\x89PNG\r\n\x1a\nnot a picture")
+    try:
+        engine.clump_check(str(TMP / "tiny.png"), um)
+        raise AssertionError("a broken picture must be explained, not crash")
+    except engine.Problem:
+        pass
+    assert engine.set_clump_limit("60") == {"limit": 60.0} and engine.clump_check(str(tif), um)["limit"] == 60.0
+    assert engine.set_clump_limit("150") == {"limit": None} and engine.set_clump_limit("") == {"limit": None}
+    # No recordings: nothing to measure, and nothing is started.
+    assert engine.clumping(str(TMP / "map plate"))["recordings"] == {}
+
+
 def test_windows_program():
     """The Windows window program (app/windows). Its windows can only be tried on Windows;
     this checks what can be checked anywhere, and more where Mono's C# compiler is installed."""
@@ -468,10 +576,60 @@ def test_real_folder():
     assert made.is_file() and recs[0]["id"] in made.read_text(encoding="utf-8")
     print(f"  real folder: {len(recs)} recordings agree with their workbooks (firings and pairs)")
 
+    # Clumping and a comparison with two labels, on a copy (so the folder's own plate map is left alone).
+    import shutil
+    import openpyxl
+    copy = TMP / Path(REAL_FOLDER).name
+    shutil.copytree(REAL_FOLDER, copy, ignore=shutil.ignore_patterns(
+        "*.tif", "*.tiff", "*.bin", "RESULTS", "viewer_*", "suite2p_previous_*"))
+    engine.remember_folder(copy)
+    clump = engine.clumping(str(copy))
+    measured = [rid for rid, c in clump["recordings"].items() if c["mask"]]
+    assert measured, "no recording could be measured for clumping"
+    for rid in measured:
+        c = clump["recordings"][rid]
+        assert engine.png_file(c["mask"]).startswith(b"\x89PNG") and engine.png_file(c["overlay"]).startswith(b"\x89PNG")
+        assert not c["used"] or 0 <= c["clumped"] <= 100, (rid, c)
+    stamp = (engine.clump_dir(copy) / "clumping.json").stat().st_mtime
+    assert engine.clumping(str(copy)) == clump and (engine.clump_dir(copy) / "clumping.json").stat().st_mtime == stamp
+    info = engine.compare_info(str(copy))
+    if info["kind"] != "wells" or len(info["rows"]) < 2 or len(info["cols"]) < 2:
+        print(f"  real folder: clumping measured on {len(measured)} recordings (too few wells to try a comparison)")
+        return
+    by_row = {f"row {r}": [w for w in info["wells"] if w[0] == r] for r in info["rows"][:2]}
+    half = info["cols"][: max(1, len(info["cols"]) - 1)]
+    layers = [{"name": "Genotype", "groups": by_row},
+              {"name": "Coating", "groups": {"first": [w for w in info["wells"] if w[1:] in half],
+                                             "last": [w for w in info["wells"] if w[1:] not in half]}}]
+    res = engine.compare(str(copy), None, layers, "Genotype", None, {"filmed": "2026-01-02", "notes": "a test"})
+    book = Path(res["workbook"])
+    assert book == engine.comparison_files(copy, "wells") and res["graphs"] and res["clump_graphs"] and res["clumping"], res["warnings"]
+    assert not set(g["file"] for g in res["clump_graphs"]) & set(g["file"] for g in res["graphs"] + res["more_graphs"])
+    wb = openpyxl.load_workbook(book)
+    firsts = [str(r[0].value) for r in wb["Key Numbers"].iter_rows() if r[0].value]
+    assert any(x.startswith("Clumped (%") for x in firsts) and any(x.startswith("Percent active") for x in firsts)
+    notes = {str(r[0].value): str(r[1].value) for r in wb["Notes"].iter_rows() if r[0].value}
+    assert notes["Compared by"] == "Genotype" and "Plate map: Coating" in notes and notes["Plate: filmed on"] == "2026-01-02"
+    again = engine.compare(str(copy), None, None, "Genotype", None)              # a rerun keeps the clumping rows
+    firsts2 = [str(r[0].value) for r in openpyxl.load_workbook(again["workbook"])["Key Numbers"].iter_rows() if r[0].value]
+    assert firsts2 == firsts
+    part = engine.compare(str(copy), None, None, "Genotype", {"layer": "Coating", "value": "first"})
+    assert Path(part["workbook"]).parent.parent.name == "comparisons" and Path(part["workbook"]) != book and book.is_file()
+    assert part["counts"] == [len(half)] * 2 and part["only"] == {"layer": "Coating", "value": "first"}
+    info = engine.compare_info(str(copy))
+    assert set(info["results"]) == {"Genotype", "Genotype | Coating = first"} and info["by"] == "Genotype"
+    assert info["plate"]["notes"] == "a test" and info["result"]["key"] == "Genotype | Coating = first"
+    assert [m_["name"] for m_ in engine.other_maps(REAL_FOLDER)] == [copy.name]
+    old = engine.compare(str(copy), {"a": by_row[f"row {info['rows'][0]}"], "b": by_row[f"row {info['rows'][1]}"]})
+    assert old["names"] == ["a", "b"] and old["by"] == "Genotype"                # the older call still works
+    page = Path(engine.report(str(copy))["path"]).read_text(encoding="utf-8")
+    assert "What is in each well" in page and "How clumped the cells are" in page and "Cells in clumps" in page
+    print(f"  real folder: clumping on {len(measured)} recordings; comparisons by label and within one group")
+
 
 if __name__ == "__main__":
-    tests = [test_check_and_progress, test_outline, test_groups_and_paths, test_server, test_movie,
-             test_cautions_pictures_report_queue, test_windows_program]
+    tests = [test_check_and_progress, test_outline, test_groups_and_paths, test_plate_map, test_clumping,
+             test_server, test_movie, test_cautions_pictures_report_queue, test_windows_program]
     if REAL_FOLDER:
         tests.append(test_real_folder)
     for t in tests:

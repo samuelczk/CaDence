@@ -2,12 +2,13 @@
 
 It does NOT re-implement any analysis. It starts the same tools the rest of the
 program uses (tools/analyze_folder.py, tools/compare_plate.py, tools/preview_detection.py,
-tools/viewer_data.py), each in its own environment of the one-click install, and it
-reads what they wrote. It keeps the same run files as the classic page
+tools/viewer_data.py, tools/clumping.py), each in its own environment of the one-click
+install, and it reads what they wrote. It keeps the same run files as the classic page
 (<folder>/RESULTS/_gui_run.json and _gui_live_log.txt), so a run started in one shows
 up in the other.
 
-Runs in the `gui` environment: standard library + numpy + openpyxl + Pillow.
+Runs in the `gui` environment: standard library + numpy + scipy + tifffile + openpyxl +
+Pillow (all pinned by the installers).
 """
 from __future__ import annotations
 
@@ -56,6 +57,10 @@ TILES = [("Cells tracked", "Cells"), ("Percent active", "Fired at least once"),
          ("Togetherness (STTC, -1 to +1)", "Togetherness"),
          ("Network bursts", "Network bursts")]
 IS_MAC = sys.platform == "darwin"
+MAP_LAYERS_MAX = 6
+PLATE_FIELDS = [("filmed", "Filmed on"), ("batch", "Batch or differentiation"),
+                ("age", "Days in culture"), ("notes", "Notes")]
+PICTURE_TYPES = (".tif", ".tiff", ".png", ".jpg", ".jpeg")
 
 
 class Problem(Exception):
@@ -235,7 +240,8 @@ def home() -> dict:
             "queue": queue_info(), "sensors": SENSORS, "profiles": profiles(),
             "default_profile": detection_profiles.DEFAULT_NAME,
             "platform": "mac" if IS_MAC else ("windows" if os.name == "nt" else "linux"),
-            "install": str(install_dir()), "version": version()}
+            "install": str(install_dir()), "version": version(),
+            "clump_limit": s.get("clump_limit")}
 
 
 def version() -> str:
@@ -680,6 +686,9 @@ def list_warnings(plane0: Path, nums: dict, pretend=False) -> list[str]:
     if n_cells == 0:
         out.append("No cells were found in this movie. If you can see cells in the picture, "
                    "the cell size in the cell setting may not fit.")
+    elif n_fired == 0:
+        out.append("No cell fired in this movie, so togetherness and network bursts cannot be "
+                   "judged. Comparisons leave those numbers of this movie out.")
     elif n_fired is not None and n_fired < MIN_ACTIVE:
         out.append(f"Only {int(n_fired)} {'cell' if n_fired == 1 else 'cells'} fired. That is too few to "
                    f"judge togetherness or network bursts (at least {MIN_ACTIVE} are needed), so "
@@ -941,21 +950,164 @@ def trace(raw: str, rid: str, roi: int) -> dict:
             "times": np.round(d["event_times"][off[i]:off[i + 1]], 3).tolist()}
 
 
-# ── Comparing groups ────────────────────────────────────────────────────────
+# ── How clumped the cells are ───────────────────────────────────────────────
+_clump_locks: dict = {}
+
+
+def clump_dir(folder: Path) -> Path:
+    return folder / "RESULTS" / "clumping"
+
+
+def _clump_read(folder: Path) -> dict | None:
+    try:
+        return json.loads((clump_dir(folder) / "clumping.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _clump_fresh(folder: Path, data: dict | None) -> bool:
+    """Was this folder measured with today's method, and has no recording changed since?"""
+    import clumping as tool
+    if not data or data.get("version") != tool.VERSION or data.get("settings") != tool.SETTINGS:
+        return False
+    now = {rid: tool.stamp_of(p0) for rid, p0 in tool.recordings_of(folder)}
+    return now == {rid: r.get("stamp") for rid, r in (data.get("recordings") or {}).items()}
+
+
+def clump_view(folder: Path, data: dict | None) -> dict:
+    """What the screens need of a folder's clumping numbers."""
+    import clumping as tool
+    head, crowd = tool.MEASURES[0], tool.MEASURES[2]
+    d, recs, units = clump_dir(folder), {}, {}
+    for rid, r in ((data or {}).get("recordings") or {}).items():
+        v = r.get("values") or {}
+        recs[rid] = {"clumped": v.get(head), "covered": v.get(crowd), "clumps": r.get("n_clumps"),
+                     "per_mm2": v.get(tool.MEASURES[3]), "size": v.get(tool.MEASURES[4]),
+                     "cells_in": v.get(tool.MEASURES[5]), "used": bool(r.get("used")),
+                     "why": r.get("why") or "", "um_per_px": r.get("um_per_px"),
+                     "mask": str(d / "masks" / f"{rid}.png") if v else None,
+                     "overlay": str(d / "overlays" / f"{rid}.png") if v else None}
+    for unit, u in ((data or {}).get("units") or {}).items():
+        units[unit] = {"clumped": u["values"].get(head), "covered": u["values"].get(crowd),
+                       "fields": u.get("fields")}
+    return {"recordings": recs, "units": units, "made": (data or {}).get("made"), "folder": str(d),
+            "sheet": str(d / "all_recordings.png") if (d / "all_recordings.png").is_file() else None}
+
+
+def clumping(raw: str) -> dict:
+    """How clumped the cells of every recording are (measured once, then kept in RESULTS/clumping)."""
+    import clumping as tool
+    folder = clean_path(raw)
+    if not tool.recordings_of(folder):
+        return clump_view(folder, None)
+    with _cache_lock:
+        lock = _clump_locks.setdefault(str(folder), threading.Lock())
+    with lock:
+        data = _clump_read(folder)
+        if not _clump_fresh(folder, data):
+            r = run_tool([env_python("analysis"), REPO / "tools" / "clumping.py", folder], timeout=3600)
+            data = _clump_read(folder)
+            if r.returncode != 0 or data is None:
+                raise Problem("How clumped the cells are could not be measured.\n"
+                              + (r.stdout + r.stderr)[-800:])
+    return clump_view(folder, data)
+
+
+# ── The plate map: what is in each well ─────────────────────────────────────
+def tidy_name(name) -> str:
+    return " ".join(str(name or "").replace("=", " ").replace(",", " ").replace("|", " ").split())
+
+
 def tidy_groups(groups: dict) -> dict:
     """{name: [units]} with tidy names; 'wt' and 'WT ' are one group; empty ones dropped."""
     out, seen = {}, {}
     for name, units in (groups or {}).items():
-        name = " ".join(str(name or "").replace("=", " ").replace(",", " ").split())
+        name = tidy_name(name)
         units = [str(u) for u in units or []]
         if name and units:
             out.setdefault(seen.setdefault(name.casefold(), name), []).extend(units)
     return out
 
 
-def comparison_files(folder: Path, kind: str) -> Path:
-    return folder / "RESULTS" / (f"{folder.name}_plate_comparison.xlsx" if kind == "wells"
-                                 else "group_comparison.xlsx")
+def tidy_layers(layers) -> list[dict]:
+    """The plate map as a list of labels ("Genotype", "Coating", ...), each with its groups.
+
+    A well is in at most one group of a label; names are tidy and no two labels share one."""
+    out, seen = [], set()
+    for lay in list(layers or [])[:MAP_LAYERS_MAX]:
+        lay = lay if isinstance(lay, dict) else {}
+        name = tidy_name(lay.get("name"))[:40] or f"Label {len(out) + 1}"
+        while name.casefold() in seen:
+            name += " (2)"
+        seen.add(name.casefold())
+        groups, taken = tidy_groups(lay.get("groups")), set()
+        for g in list(groups):
+            groups[g] = [u for u in dict.fromkeys(groups[g]) if u not in taken]
+            taken.update(groups[g])
+        out.append({"name": name, "groups": {g: us for g, us in groups.items() if us}})
+    return out
+
+
+def tidy_plate(plate) -> dict:
+    plate = plate if isinstance(plate, dict) else {}
+    return {k: " ".join(str(plate.get(k) or "").split())[:300] for k, _ in PLATE_FIELDS}
+
+
+def compare_key(by: str, only: dict | None) -> str:
+    return by if not only else f"{by} | {only['layer']} = {only['value']}"
+
+
+def load_map(folder: Path, kind: str) -> dict:
+    """The saved plate map of a folder (also one saved before maps had several labels)."""
+    try:
+        saved = json.loads((folder / "RESULTS" / GROUPS_FILE).read_text(encoding="utf-8"))
+    except Exception:
+        saved = {}
+    if saved.get("kind") != kind:
+        saved = {}
+    layers, results = saved.get("layers"), dict(saved.get("results") or {})
+    if layers is None:
+        layers = [{"name": "Group", "groups": saved["groups"]}] if saved.get("groups") else []
+        if saved.get("result"):
+            results[compare_key("Group", None)] = saved["result"]
+    return {"layers": tidy_layers(layers), "plate": tidy_plate(saved.get("plate")),
+            "by": saved.get("by"), "only": saved.get("only"), "results": results}
+
+
+def write_map(folder: Path, kind: str, m: dict) -> None:
+    names = {lay["name"] for lay in m["layers"]}
+    m["results"] = {k: r for k, r in m["results"].items() if r.get("by", "Group") in names}
+    first = m["layers"][0] if m["layers"] else None
+    data = {"kind": kind, "layers": m["layers"], "plate": m["plate"], "by": m.get("by"),
+            "only": m.get("only"), "results": m["results"],
+            # the two lines below are what the app wrote before maps had several labels
+            "groups": first["groups"] if first else {},
+            "result": m["results"].get(compare_key(first["name"], None)) if first else None}
+    path = folder / "RESULTS" / GROUPS_FILE
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def tidy_only(only, layers: list, by: str) -> dict | None:
+    """"Only the wells where <label> is <group>", or None when that does not name a real group."""
+    if not isinstance(only, dict):
+        return None
+    lay = next((x for x in layers if x["name"] == only.get("layer") and x["name"] != by), None)
+    if lay is None or only.get("value") not in lay["groups"]:
+        return None
+    return {"layer": lay["name"], "value": only["value"]}
+
+
+def comparison_files(folder: Path, kind: str, sub: str | None = None) -> Path:
+    """The comparison's Excel file. The first label with every well keeps the usual place;
+    any other comparison gets a folder of its own, so none replaces another."""
+    base = folder / "RESULTS"
+    if sub:
+        sub = re.sub(r"[^A-Za-z0-9 _.,()=-]+", "_", sub.replace(" | ", ", ")).strip(" .")[:80]
+        base = base / "comparisons" / (sub or "other")
+    return base / (f"{folder.name}_plate_comparison.xlsx" if kind == "wells" else "group_comparison.xlsx")
 
 
 def compare_info(raw: str) -> dict:
@@ -966,23 +1118,67 @@ def compare_info(raw: str) -> dict:
     in_wells = sorted(r for r in books if WELL_RE.match(r))
     wells = sorted({WELL_RE.match(r)[1] + WELL_RE.match(r)[2] for r in in_wells})
     kind = "wells" if wells else "names"
-    saved = {}
-    try:
-        saved = json.loads((folder / "RESULTS" / GROUPS_FILE).read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    info = {"folder": str(folder), "kind": kind, "wells": wells,
+    m = load_map(folder, kind)
+    results = {}
+    for key, res in m["results"].items():
+        if res and Path(res.get("workbook", "")).is_file():
+            res["stale"] = any(mtime(b) > mtime(Path(res["workbook"])) for b in books.values())
+            results[key] = res
+    by = m["by"] if m["by"] in [x["name"] for x in m["layers"]] else (m["layers"][0]["name"] if m["layers"] else None)
+    only = tidy_only(m["only"], m["layers"], by) if by else None
+    first = m["layers"][0] if m["layers"] else None
+    return {"folder": str(folder), "kind": kind, "wells": wells,
             "rows": sorted({w[0] for w in wells}), "cols": sorted({w[1:] for w in wells}),
             "recordings": sorted(books), "pooled": len(in_wells) > len(wells),
             "n_recordings": len(in_wells),
             "left_out": sorted(set(books) - set(in_wells)) if wells else [],
-            "groups": saved.get("groups") if saved.get("kind") == kind else None,
-            "colours": GROUP_COLOURS, "result": None}
-    res = saved.get("result")
-    if res and saved.get("kind") == kind and Path(res.get("workbook", "")).is_file():
-        res["stale"] = any(mtime(b) > mtime(Path(res["workbook"])) for b in books.values())
-        info["result"] = res
-    return info
+            "layers": m["layers"], "plate": m["plate"], "plate_fields": PLATE_FIELDS,
+            "by": by, "only": only, "results": results, "max_layers": MAP_LAYERS_MAX,
+            "groups": first["groups"] if first and first["groups"] else None,
+            "colours": GROUP_COLOURS,
+            "result": results.get(compare_key(by, only)) if by else None}
+
+
+def save_map(raw: str, layers, plate=None, by=None, only=None) -> dict:
+    """Keep the plate map as it is on the screen (no comparison is made)."""
+    folder = clean_path(raw)
+    info = compare_info(str(folder))
+    m = load_map(folder, info["kind"])
+    m["layers"] = tidy_layers(layers)
+    if plate is not None:
+        m["plate"] = tidy_plate(plate)
+    names = [x["name"] for x in m["layers"]]
+    m["by"] = by if by in names else (names[0] if names else None)
+    m["only"] = tidy_only(only, m["layers"], m["by"]) if m["by"] else None
+    write_map(folder, info["kind"], m)
+    return {"ok": True}
+
+
+def other_maps(raw: str) -> list[dict]:
+    """Plate maps of the other folders opened here, to start a new plate from."""
+    here, out = clean_path(raw), []
+    for f in known_folders():
+        if f == here or not f.is_dir():
+            continue
+        m = load_map(f, "wells")
+        if any(lay["groups"] for lay in m["layers"]):
+            out.append({"path": str(f), "name": f.name, "layers": m["layers"],
+                        "words": "; ".join(f"{lay['name']}: {', '.join(lay['groups'])}"
+                                           for lay in m["layers"] if lay["groups"])})
+    return out
+
+
+def map_notes(m: dict, by: str, only: dict | None) -> list[tuple]:
+    """Lines about the plate for the comparison workbook's Notes sheet."""
+    out = [("Compared by", by)]
+    if only:
+        out.append(("Only the wells where", f"{only['layer']} is {only['value']}"))
+    for lay in m["layers"]:
+        if lay["groups"]:
+            out.append((f"Plate map: {lay['name']}",
+                        "; ".join(f"{g}: {', '.join(us)}" for g, us in lay["groups"].items())))
+    out += [(f"Plate: {words.lower()}", m["plate"][k]) for k, words in PLATE_FIELDS if m["plate"].get(k)]
+    return out
 
 
 def comparison_warnings(books: list) -> list[str]:
@@ -1004,23 +1200,57 @@ def comparison_warnings(books: list) -> list[str]:
     return out
 
 
-def compare(raw: str, groups: dict) -> dict:
+CLUMP_GRAPH_WORDS = [("Clumped", "How much of the cells sits in clumps"),
+                     ("Field_covered_by_clumps", "How much of the picture is clumps"),
+                     ("Field_covered_by_cell_material", "How crowded the picture is"),
+                     ("Clumps_per_mm2", "Clumps per square millimetre"),
+                     ("Typical_clump_size", "How wide a typical clump is"),
+                     ("Analysed_cells_sitting_in_clumps", "Analyzed cells that sit in a clump")]
+
+
+def compare(raw: str, groups: dict | None = None, layers=None, by=None, only=None, plate=None) -> dict:
+    """Compare the groups of one label of the plate map, optionally only within one group
+    of another label (for example WT against mutant, only on one coating)."""
     folder = clean_path(raw)
     info = compare_info(str(folder))
     kind = info["kind"]
-    groups = tidy_groups(groups)
-    if len(groups) < 2:
+    m = load_map(folder, kind)
+    if layers is not None:
+        m["layers"] = tidy_layers(layers)
+        if plate is not None:
+            m["plate"] = tidy_plate(plate)
+    elif groups is not None:                   # the older call: one set of groups
+        groups = tidy_groups(groups)
+        flat = [u for us in groups.values() for u in us]
+        if len(flat) != len(set(flat)):
+            raise Problem("One well is in two groups. Each well can be in only one.")
+        name = m["layers"][0]["name"] if m["layers"] else "Group"
+        m["layers"] = [{"name": name, "groups": groups}, *m["layers"][1:]]
+        by, only = name, None
+    layer = next((x for x in m["layers"] if x["name"] == by), m["layers"][0] if m["layers"] else None)
+    if layer is None:
         raise Problem("Put wells in at least two groups, and give each group a name.")
+    by = layer["name"]
+    only = tidy_only(only, m["layers"], by)
+    groups = {g: list(us) for g, us in layer["groups"].items()}
+    if only:
+        keep = set(next(x for x in m["layers"] if x["name"] == only["layer"])["groups"][only["value"]])
+        groups = {g: [u for u in us if u in keep] for g, us in groups.items()}
+        groups = {g: us for g, us in groups.items() if us}
+    if len(groups) < 2:
+        raise Problem(f"Fewer than two groups have wells where {only['layer']} is {only['value']}."
+                      if only else "Put wells in at least two groups, and give each group a name.")
     flat = [u for us in groups.values() for u in us]
-    if len(flat) != len(set(flat)):
-        raise Problem("One well is in two groups. Each well can be in only one.")
     books = plate_books(folder)
-    out = comparison_files(folder, kind)
-    out.parent.mkdir(exist_ok=True)
+    key = compare_key(by, only)
+    usual = by == m["layers"][0]["name"] and not only
+    out = comparison_files(folder, kind, None if usual else key)
+    out.parent.mkdir(parents=True, exist_ok=True)
     names = list(groups)
     result = {"workbook": str(out), "names": names, "made": time.strftime("%Y-%m-%d %H:%M"),
               "counts": [len(groups[g]) for g in names], "graphs": [], "more_graphs": [],
-              "tables": [], "warnings": [], "stale": False}
+              "clump_graphs": [], "clumping": None, "tables": [], "warnings": [], "stale": False,
+              "key": key, "by": by, "only": only}
     if kind == "wells":
         unknown = sorted(set(flat) - set(info["wells"]))
         if unknown:
@@ -1034,17 +1264,36 @@ def compare(raw: str, groups: dict) -> dict:
             if "PermissionError" in log:
                 raise Problem("The comparison file is open in Excel. Close it and compare again.")
             raise Problem("The comparison did not work:\n" + log[-1500:])
-        graphs = out.parent / f"{out.name[:-len('_plate_comparison.xlsx')]}_graphs"
+        # The clumping rows, and what the plate map says, go into the same workbook.
+        argv = [env_python("analysis"), REPO / "tools" / "clumping.py", folder, "--into", out]
+        for k, v in map_notes(m, by, only):
+            argv += ["--note", f"{k}={v}"]
+        r = run_tool(argv, timeout=3600)
+        for ln in reversed(r.stdout.splitlines() if r.returncode == 0 else []):
+            if ln.startswith("CLUMPING_JSON "):
+                result["clumping"] = json.loads(ln[len("CLUMPING_JSON "):])
+                break
+        if result["clumping"] is None:
+            result["warnings"].append("How clumped the cells are could not be added to this "
+                                      "comparison. Everything else in it is complete.")
+        graphs = out.parent / f"{folder.name}_graphs"
         pngs = sorted(graphs.glob("[0-9]*.png"))
+        clump_files = set((result["clumping"] or {}).get("graphs") or [])
         used = []
+        for p in pngs:
+            if str(p) in clump_files:
+                stem = p.stem.split("_", 1)[1]
+                words = next((w for s, w in CLUMP_GRAPH_WORDS if stem.startswith(s)), stem.replace("_", " "))
+                result["clump_graphs"].append({"title": words, "file": str(p)})
+                used.append(p)
         for stem, words in HEADLINE_GRAPHS:
             for p in pngs:
-                if p.stem.split("_", 1)[1].startswith(stem):
+                if p not in used and p.stem.split("_", 1)[1].startswith(stem):
                     result["graphs"].append({"title": words, "file": str(p)})
                     used.append(p)
         result["more_graphs"] = [{"title": p.stem.split("_", 1)[1].replace("_", " "), "file": str(p)}
                                  for p in pngs if p not in used]
-        result["warnings"] = comparison_warnings(
+        result["warnings"] += comparison_warnings(
             [p for rid, p in books.items() if WELL_RE.match(rid) and rid[:3] in flat])
     else:
         from pipeline.run_group import GroupError, build_comparison
@@ -1066,9 +1315,171 @@ def compare(raw: str, groups: dict) -> dict:
                     "head": ["" if h is None else str(h) for h in rows[0]],
                     "rows": [["" if v is None else (f"{v:.4g}" if isinstance(v, float) else str(v))
                               for v in r] for r in rows[1:] if any(v is not None for v in r)]})
-    (folder / "RESULTS" / GROUPS_FILE).write_text(
-        json.dumps({"kind": kind, "groups": groups, "result": result}, indent=1), encoding="utf-8")
+    m["results"][key] = result
+    m["by"], m["only"] = by, only
+    write_map(folder, kind, m)
     return result
+
+
+# ── Before filming: how clumped is this well? ───────────────────────────────
+_FILE_PICKER = r"""
+import sys, tkinter as tk
+from tkinter import filedialog
+root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True)
+path = filedialog.askopenfilename(title=sys.argv[1], filetypes=[
+    ("Pictures and movies", "*.tif *.tiff *.png *.jpg *.jpeg"), ("All files", "*.*")])
+root.destroy()
+sys.stdout.write(path or "")
+"""
+
+
+def pick_picture() -> dict:
+    """A file dialog for the picture (or short movie) of a well."""
+    try:
+        r = subprocess.run([sys.executable, "-c", _FILE_PICKER, "Choose a picture or movie of the well"],
+                           capture_output=True, text=True, timeout=900)
+        return {"path": r.stdout.strip() or None}
+    except Exception:
+        return {"path": None}
+
+
+def read_still(path: Path):
+    """One picture from a file: the picture itself, or the average of a movie's first frames."""
+    import numpy as np
+    frames = used = 1
+    try:
+        if path.suffix.lower() in (".tif", ".tiff"):
+            import tifffile
+            with tifffile.TiffFile(str(path)) as tif:
+                frames = len(tif.pages)
+                used = min(frames, 100)
+                img = np.asarray(tif.asarray(key=range(used)) if used > 1 else tif.asarray(key=0), np.float64)
+            if used > 1 and img.ndim == 3:
+                img = img.mean(axis=0)
+            elif img.ndim == 3 and img.shape[-1] in (3, 4):          # a colour picture
+                img = img[..., :3].mean(axis=-1)
+        else:
+            from PIL import Image
+            with Image.open(path) as im:
+                img = np.asarray(im if im.mode in ("L", "I", "I;16", "F") else im.convert("L"), np.float64)
+    except Problem:
+        raise
+    except Exception as exc:
+        raise Problem(f"That file could not be read as a picture ({type(exc).__name__}).")
+    if img.ndim != 2 or min(img.shape) < 64:
+        raise Problem("That file is not a picture this check can read.")
+    if max(img.shape) > 8192:
+        raise Problem("That picture is too large for this check (more than 8192 pixels across).")
+    return img, frames, used
+
+
+def png_url(arr, mode: str) -> str:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(arr, mode).save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def clump_context(um: float) -> list[dict]:
+    """The recordings already analyzed on this computer at about the same magnification:
+    how clumped each one was and how its cells fired, to judge a new picture against."""
+    import clumping as tool
+    head, crowd, out = tool.MEASURES[0], tool.MEASURES[2], []
+    try:
+        skip = example_folder().resolve()          # pretend movies say nothing about real wells
+    except Problem:
+        skip = None
+    for f in known_folders():
+        data = _clump_read(f) if f.is_dir() and f != skip else None
+        if not data:
+            continue
+        try:
+            recs = {r["id"]: r for r in recordings(str(f))["recordings"]}
+        except Exception:
+            recs = {}
+        for rid, r in (data.get("recordings") or {}).items():
+            v = r.get("values") or {}
+            if not r.get("used") or v.get(head) is None or not r.get("um_per_px"):
+                continue
+            if abs(r["um_per_px"] / um - 1) > 0.15:           # another magnification
+                continue
+            tiles = {t["label"]: _num(t["value"]) for t in (recs.get(rid) or {}).get("tiles", [])}
+            out.append({"folder": f.name, "rec": rid, "clumped": v[head], "covered": v.get(crowd),
+                        "cells": tiles.get("Cells"), "active": tiles.get("Fired at least once"),
+                        "together": tiles.get("Togetherness")})
+    return out
+
+
+def known_pixel_sizes() -> list[dict]:
+    """Pixel sizes this computer has already seen: in the cell settings and in analyzed folders."""
+    out, seen = [], set()
+
+    def add(um, name):
+        if um and round(float(um), 3) not in seen and len(out) < 5:
+            seen.add(round(float(um), 3))
+            out.append({"name": name, "um_per_px": round(float(um), 4)})
+    try:
+        skip = example_folder().resolve()
+    except Problem:
+        skip = None
+    for f in known_folders():
+        data = _clump_read(f) if f.is_dir() and f != skip else None
+        for um in (data or {}).get("pixel_sizes") or []:
+            add(um, f"as in {f.name}")
+    for p in detection_profiles.load_all():
+        add(p.get("um_per_px"), p["name"])
+    return out
+
+
+def clump_check(raw: str, um_per_px=None) -> dict:
+    """How clumped the cells in one picture are, before any movie of the well is analyzed."""
+    import numpy as np
+    import clumping as tool
+    path = clean_path(raw)
+    if not path.is_file() or path.suffix.lower() not in PICTURE_TYPES:
+        raise Problem("Choose a picture (.tif, .png or .jpg) or a .tif movie of the well.")
+    um, source = None, ""
+    if path.suffix.lower() in (".tif", ".tiff"):
+        try:
+            from apply_cell_rule import pixel_size_from_tif
+            um, source = float(pixel_size_from_tif(path)[0]), "read from the file"
+        except Exception:
+            um = None
+    if not um:
+        try:
+            um = float(um_per_px)
+            source = "typed in"
+        except (TypeError, ValueError):
+            um = None
+        if not um or not (0.05 <= um <= 20):
+            return {"need_pixel_size": True, "name": path.name, "path": str(path), "sizes": known_pixel_sizes()}
+    img, frames, used = read_still(path)
+    flat, clump, raw_counts = tool.measure_picture(img, um)
+    vals = tool.pooled([raw_counts])
+    k = max(1, -(-max(img.shape) // 1024))
+    f = flat[::k, ::k]
+    lo, hi = np.percentile(f, [1, 99.7])
+    grey = (np.clip((f - lo) / (hi - lo + 1e-9), 0, 1) * 255).astype(np.uint8)
+    head, crowd = tool.MEASURES[0], tool.MEASURES[2]
+    return {"name": path.name, "path": str(path), "um_per_px": round(um, 4), "um_source": source,
+            "frames": frames, "frames_used": used, "width": int(img.shape[1]), "height": int(img.shape[0]),
+            "field_um": [round(img.shape[1] * um), round(img.shape[0] * um)],
+            "clumped": tool.clean(vals[head]), "covered": tool.clean(vals[crowd]),
+            "clumps": raw_counts["n_clumps"], "per_mm2": tool.clean(vals[tool.MEASURES[3]]),
+            "size": tool.clean(vals[tool.MEASURES[4]]),
+            "picture": png_url(grey, "L"), "mask": png_url(tool.mask_image(clump[::k, ::k]), "RGBA"),
+            "context": clump_context(um), "limit": load_state().get("clump_limit")}
+
+
+def set_clump_limit(value) -> dict:
+    """The person's own cut-off: above this share of clumped cells, a well is flagged."""
+    try:
+        v = float(value)
+        v = v if 0 <= v <= 100 else None
+    except (TypeError, ValueError):
+        v = None
+    update_state(clump_limit=v)
+    return {"limit": v}
 
 
 # ── Cell settings (detection profiles) ──────────────────────────────────────
@@ -1224,7 +1635,11 @@ def report(raw: str) -> dict:
     info = compare_info(str(folder))
     per = dict(load_state().get("folders", {}).get(str(folder), {}))
     per["sensor"] = next((x["name"] for x in SENSORS if x["key"] == per.get("sensor")), per.get("sensor"))
-    html = report_maker.build(folder, recs, info, per, version())
+    try:
+        clump = clumping(str(folder))
+    except Problem:
+        clump = None
+    html = report_maker.build(folder, recs, info, per, version(), clump)
     out = folder / "RESULTS" / f"{folder.name}_report.html"
     out.parent.mkdir(exist_ok=True)
     out.write_text(html, encoding="utf-8")

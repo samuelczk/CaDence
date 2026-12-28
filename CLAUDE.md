@@ -45,7 +45,13 @@ context lives in the parent project's `CLAUDE.md`, not here.
   files as `gui/app.py`, so the two interoperate. `tools/viewer_data.py` rebuilds traces and
   firing times for the cell viewer with `pipeline_fixes` and self-checks against the
   workbook. `movie.py` (small playable copy of a movie, `plane0/viewer_movie.bin`), `plate_report.py`
-  (one-page HTML report in RESULTS), `queue_runner.py` (waiting list). The first-open setup
+  (one-page HTML report in RESULTS), `queue_runner.py` (waiting list). **2026-12-28
+  (branch `app-clumping-platemap`, not merged):** plate map with several labels + plate
+  details + "compare one label within one group of another" (`RESULTS/comparisons/<what>/`),
+  the clumping number everywhere (`tools/clumping.py`, the lab's measure with identical
+  settings and results; repo-native, NOT byte-identical: keep its `SETTINGS` in step with
+  the lab copy and raise `VERSION` when they change), and a "Check before filming" page
+  with no built-in pass mark. The first-open setup
   was run for real on 2026-12-27 (self-test passed). `tests/test_app.py` (gui env).
   **Windows:** `app/windows/Launcher.cs` (C# 5, plain ASCII, .NET Framework 4.5 = nothing to
   install) runs `install/install_windows.ps1` hidden with `CNP_APP=1` behind a progress bar
