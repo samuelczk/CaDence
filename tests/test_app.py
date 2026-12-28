@@ -806,6 +806,140 @@ def real_extras(copy: Path) -> None:
           "slide pictures, a PowerPoint file and PDF/SVG figures made")
 
 
+def test_hints_methods_plan():
+    """Wells that stand out, the methods text, and how many plates: on made-up numbers."""
+    import openpyxl
+    import methods_text
+    import plan
+    import wellcheck
+    # ── wells that stand out from the rest of their plate ──
+    usual = {"cells": 200, "contrast": 3.0, "flash": 0.40, "drop": 0.02, "first_burst": 40.0, "seconds": 180.0}
+    facts = {f"B{k:02d}": {**usual, "contrast": 3.0 + 0.02 * k, "cells": 200 + 3 * k, "flash": 0.40 + 0.004 * k} for k in range(2, 10)}
+    assert wellcheck.judge(facts) == {}, "an even plate must give no hint"
+    facts["C02"] = {**usual, "contrast": 1.3}
+    facts["C03"] = {**usual, "cells": 12}
+    facts["C04"] = {**usual, "flash": 0.11}
+    facts["C05"] = {**usual, "first_burst": 1.0, "drop": 0.25}
+    facts["C06"] = {**usual, "contrast": 2.7, "cells": 150, "flash": 0.33, "first_burst": 1.0, "drop": 0.03}   # a little lower: no hint
+    facts["C07"] = {**usual, "first_burst": 1.0, "drop": 0.25, "seconds": 60.0}                                  # too short to judge
+    facts["C08"] = {k: None for k in usual}                                                                      # nothing known
+    got = {rid: [x["kind"] for x in hints] for rid, hints in wellcheck.judge(facts).items()}
+    assert got == {"C02": ["haze"], "C03": ["few"], "C04": ["small"], "C05": ["fade"]}, got
+    words = wellcheck.judge(facts)
+    assert "1.30 times" in words["C02"][0]["words"] and "Far fewer cells" in words["C03"][0]["words"]
+    assert "25% dimmer" in words["C05"][0]["words"] and "1 second after" in words["C05"][0]["words"]
+    few = {k: v for k, v in list(facts.items())[:4]}
+    few["C02"] = {**usual, "contrast": 1.0}
+    assert "C02" not in wellcheck.judge(few), "with fewer than six recordings nothing can stand out"
+    sparse = {f"B{k:02d}": {**usual, "cells": 8} for k in range(2, 10)}
+    sparse["C02"] = {**usual, "cells": 1}
+    assert wellcheck.judge(sparse) == {}, "on a plate with few cells everywhere, few cells is not a hint"
+    # the same numbers read back from a recording's files
+    plane0 = TMP / "hint plate" / "B02" / "suite2p" / "plane0"
+    plane0.mkdir(parents=True)
+    t = np.arange(1800) / 10.0
+    cellF = 1000 * (1 + 0.3 * np.exp(-t / 5))[None, :] * np.ones((4, 1))
+    np.save(plane0 / "F.npy", np.vstack([cellF, np.full((1, 1800), 5000.0)]).astype(np.float32))
+    np.save(plane0 / "Fneu.npy", np.vstack([np.full((4, 1800), 400.0), np.full((1, 1800), 100.0)]).astype(np.float32))
+    np.save(plane0 / "iscell.npy", np.array([[1, 1]] * 4 + [[0, 0]], float))
+    wb = openpyxl.Workbook()
+    ws = wb.active; ws.title = "Summary"
+    for row in [("Section", "Metric", "Value"), ("Recording", "fps", 10.0), ("Recording", "duration_min", 3.0),
+                ("Recording", "n_cells_analyzed", 4), ("Event amplitude (active,dF/F0)", "median", 0.31),
+                ("Parameters", "sttc_window_sec", 0.5)]:
+        ws.append(row)
+    ws = wb.create_sheet("Group Events (bursts)")
+    for row in [("event", "time_seconds", "fraction"), (1, 12.5, 0.5), (2, 0.4, 0.9)]:
+        ws.append(row)
+    ws = wb.create_sheet("Provenance")
+    for row in [("field", "value"), ("template_sha256_12", "abc")]:
+        ws.append(row)
+    book = plane0 / "B02_metrics.xlsx"
+    wb.save(book)
+    f = engine.check_facts(book)
+    assert f["cells"] == 4 and f["flash"] == 0.31 and f["first_burst"] == 0.4 and abs(f["seconds"] - 180) < 1e-6, f
+    mean_first = float(np.mean(1 + 0.3 * np.exp(-t / 5)))
+    assert abs(f["contrast"] - 1000 * mean_first / 400) < 0.01, f                # the one that is not a cell is left out
+    assert 0.18 < f["drop"] < 0.21, f                                            # 1.25 one second in, 1.00 after 25 s
+    assert engine.book_tables(book)["prov"]["template_sha256_12"] == "abc"
+    wb = openpyxl.Workbook(); wb.active.title = "Other"; wb.save(plane0 / "bare.xlsx")
+    bare = engine.check_facts(plane0 / "bare.xlsx")                               # an older workbook: nothing known, no crash
+    assert bare["cells"] is None and bare["first_burst"] is None and bare["drop"] is None
+
+    # ── how many plates ──
+    assert abs(plan.power(1.0, 10) - 0.803) < 0.002 and abs(plan.power(1.0, 17, "wells") - 0.807) < 0.002
+    assert plan.needed(1.0) == 10 and plan.needed(1.0, "wells") == 17 and plan.needed(0.5) == 34
+    assert plan.needed(0.05) is None and plan.needed(0) is None and plan.needed(50) == plan.FEWEST
+    assert plan.power(0.0, 10) < 0.051 and plan.power(1.0, 1) == 0.0 and plan.power(-1.0, 10) == plan.power(1.0, 10)
+    rng = np.random.default_rng(3)                                                # against a simulation
+    from scipy import stats
+    hit = np.mean(stats.ttest_1samp(rng.normal(1.2, 1, size=(20000, 6)), 0, axis=1).pvalue < 0.05)
+    assert abs(hit - plan.power(1.2, 6)) < 0.015, (hit, plan.power(1.2, 6))
+    r = plan.plan(0.2, 0.1, 2)
+    assert r["need"] == 5 and r["cautious"] == 11 and r["sd_upper"] > 0.2 and len(r["curve"]) == plan.CURVE_TO - 1
+    assert plan.plan(0.2, 0.1, 2, aim=0.1)["need"] > r["need"]                    # a smaller difference takes more plates
+    assert "no difference" in plan.plan(0, 0.1, 2)["why"] and "no spread" in plan.plan(0.2, 0, 2)["why"]
+    assert "two plates" in plan.plan(0.2, None, 0)["why"] and "one well" in plan.plan(0.2, None, 0, "wells")["why"]
+    sd, df = plan.pooled_sd([1, 2, 3], [4, 5, 6])
+    assert abs(sd - 1.0) < 1e-9 and df == 4 and plan.pooled_sd([1], [2]) == (None, 0)
+    own = engine.plan("own", own={"diff": "0.2", "sd": "0.15"})
+    assert own["rows"][0]["need"] == 7 and own["rows"][0]["cautious"] is None and own["design"] == "plates"
+    assert engine.plan("own", own={"diff": 0.2, "sd": 0.15, "design": "wells"})["rows"][0]["need"] == 10
+    for bad in (lambda: engine.plan("own", own={"diff": 0, "sd": 1}), lambda: engine.plan("plates", str(TMP / "nowhere")),
+                lambda: engine.plan("wells", str(TMP / "nowhere.xlsx")), lambda: engine.plan("other")):
+        try:
+            bad()
+            raise AssertionError("a plan from nothing must be refused")
+        except engine.Problem:
+            pass
+    info = engine.plan_info()
+    assert info["power"] == 0.8 and info["alpha"] == 0.05 and isinstance(info["plates"], list) and isinstance(info["wells"], list)
+
+    # ── the methods text: only what was found is written ──
+    base = {"version": "9.9.9", "n_rec": 8, "n_wells": 2, "per_well": [4], "fps": {10.0}, "minutes": {3.0},
+            "um_per_px": {1.366}, "trimmed_s": None, "dark_frames": 0, "dark_max": 0,
+            "det": {"cellpose_model": {"cpsam"}, "img": {"meanImg"}, "diameter_px": {12.0}, "diameter_um": {16.4},
+                    "cellprob_threshold": {0.0}, "flow_threshold": {0.4}},
+            "min_diameter_um": {8.0}, "px_from_file": True, "neuropil": {0.7}, "f0_percentile": {8.0}, "short": False,
+            "event_sources": {"CASCADE discrete spikes (calibrated)"},
+            "cascade": {"model": {"GC8s_EXC_45Hz_smoothing50ms"}, "rate": {45.0}, "input_fps": {10.0}, "resampled": True},
+            "threshold_std": {3.0}, "sttc_window": {0.5}, "sttc_min_events": {5}, "boot": {2000}, "coactivity_window": {1.0},
+            "consts": {"n_sttc_shuffles": 500, "n_network_shuffles": 200, "network_sig_percentile": 99},
+            "versions": {"suite2p": "1.0.0.1", "cellpose": None}, "clumping": None, "min_active": 5,
+            "comparison": {"names": ["WT", "KCNT1"], "counts": [3, 4], "only": None, "left_out": {"B03": "out of focus"}},
+            "sensor": "jGCaMP8s"}
+    m = methods_text.compose(base)
+    text = m["text"]
+    for want in ("CaDence 9.9.9", "(8 movies from 2 wells, 4 places per well; 3 min each at 10 frames per second, 1.366 µm per pixel)",
+                 "Suite2p 1.0.0.1 (Pachitariu", "Cellpose, model cpsam", "12 pixels (16.4 µm)", "at least 8 µm",
+                 "neuropil coefficient 0.7", "8th percentile", "GC8s_EXC_45Hz_smoothing50ms", "resampled from 10 Hz",
+                 "calibrated discrete-spike method", "±0.5 s", "at least 5 events", "(500 surrogates)", "(2000 times)",
+                 "99th percentile of the peaks in 200 surrogates", "WT (n = 3) and KCNT1 (n = 4) wells", "Welch's",
+                 "B03 (out of focus)", "at least 5 active cells", "doi:10.1038/s41593-021-00895-5", "doi:10.1101/2025.04.28.651001"):
+        assert want in text, want
+    assert "clump" not in text and "first" not in text.split("References")[0].split("Each movie")[0]
+    assert not m["notes"] and any("jGCaMP8s" in x for x in m["fill"]) and len(m["fill"]) == 3
+    assert methods_text.spell({1.0, 2.5}) == "1 to 2.5" and methods_text.spell({"a", "b"}) == "a or b" and methods_text.spell([]) == ""
+    other = {**base, "consts": {}, "cascade": None, "event_sources": {"dF/F0 peaks"}, "comparison": None, "n_wells": None,
+             "per_well": [], "trimmed_s": 20.0, "dark_frames": 2, "dark_max": 3, "sensor": "Fluo-4",
+             "det": {**base["det"], "cellpose_model": {"cyto3"}, "diameter_px": {12.0, 24.0}},
+             "clumping": {"version": 1, "settings": dict(background_window_um=150, background_percentile=20, presmooth_um=1.4,
+                          bright_noise_multiple=3.0, density_sigma_um=10.0, clump_density=0.30, min_clump_area_um2=1500.0)}}
+    m = methods_text.compose(other)
+    text = m["text"]
+    assert "surrogates)" not in text and "CASCADE" not in text and "Welch" not in text and "651001" not in text
+    for want in ("without the first 20 s", "In 2 movies, up to 3 dark final frames", "3 standard deviations", "12 to 24 pixels",
+                 "1500 µm²", "30% of the pixels", "version 1"):
+        assert want in text, want
+    assert any("same cell settings" in x for x in m["notes"]) and any("Compare my groups" in x for x in m["fill"])
+    mixed = methods_text.compose({**base, "event_sources": {"CASCADE discrete spikes (calibrated)", "dF/F0 peaks"}})
+    assert any("cannot be compared" in x for x in mixed["notes"])
+    sha, consts = engine.template_constants()
+    assert len(sha) == 12 and consts["n_sttc_shuffles"] > 0 and consts["n_network_shuffles"] > 0 and consts["network_sig_percentile"] > 50
+    import server
+    assert {"suspects", "methods", "plan_info", "plan"} <= set(server.CALLS)
+
+
 def test_windows_program():
     """The Windows window program (app/windows). Its windows can only be tried on Windows;
     this checks what can be checked anywhere, and more where Mono's C# compiler is installed."""
@@ -1014,12 +1148,27 @@ def test_real_folder():
         back = engine.compare(str(copy), None, layers, "Genotype", None, None, {})
         assert back["excluded"] == {} and back["counts"] == [len(ws) for ws in by_row.values()]
     print(f"  real folder: clumping on {len(measured)} recordings; comparisons by label and within one group; a well left out")
+    # Hints, the methods text and a plan, from the real files of this copy.
+    sus = engine.suspects(str(copy))
+    assert sus["judged"] == len(recs) and set(sus["recordings"]) <= {r["id"] for r in recs}, sus
+    one = engine.check_facts(engine.plate_books(copy)[recs[0]["id"]])
+    assert one["cells"] and one["contrast"] and one["seconds"], one
+    meth = engine.methods(str(copy))
+    saved = Path(meth["file"]).read_text(encoding="utf-8")
+    assert meth["text"] in saved and "To add by hand" in saved and Path(meth["file"]).parent.name == "RESULTS"
+    for want in ("CaDence ", "Suite2p", "at least 8", "spike time tiling coefficient", "Welch's", "References"):
+        assert want in meth["text"], want
+    mine = [w for w in engine.plan_info()["wells"] if w["id"].startswith(str(copy))]
+    assert mine, "the comparison just made must be offered for planning"
+    pl = engine.plan("wells", mine[0]["id"])
+    assert pl["rows"] and pl["rows"][0]["headline"] and all(("need" in r and "curve" in r) for r in pl["rows"])
+    print(f"  real folder: hints read for {sus['judged']} recordings ({len(sus['recordings'])} stand out); methods text written; a plan made")
     real_extras(copy)
 
 
 if __name__ == "__main__":
     tests = [test_check_and_progress, test_outline, test_groups_and_paths, test_plate_map, test_clumping,
-             test_start_left_out, test_suggest_seconds, test_paired_and_slides,
+             test_start_left_out, test_suggest_seconds, test_paired_and_slides, test_hints_methods_plan,
              test_server, test_movie, test_cautions_pictures_report_queue, test_windows_program]
     if REAL_FOLDER:
         tests.append(test_real_folder)

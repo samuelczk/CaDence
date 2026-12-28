@@ -446,3 +446,25 @@ input[type=date] { font: inherit; color: var(--ink); background: var(--panel); b
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .side { background: var(--side); } .top { background: var(--bg); }
 }
+
+/* ── well hints, the methods text, and "How many plates?" ── */
+.well { position: relative; } .well .flag { position: absolute; top: -5px; right: -5px; margin: 0; box-shadow: 0 0 0 1.5px var(--panel); }
+.looklist .lookrow { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
+.looklist .lookrow + .lookrow { border-top: 1px solid var(--line); }
+.looklist .lookrow .chip { flex: none; margin-top: 2px; } .looklist .lookrow .btn { flex: none; }
+.methods { border: 1px solid var(--line); border-radius: 10px; background: var(--plot); padding: 14px 18px 6px; max-height: 420px; overflow: auto;
+  line-height: 1.6; user-select: text; -webkit-user-select: text; }
+.methods p { margin: 0 0 12px; max-width: 86ch; }
+.methods .refs { border-top: 1px solid var(--line); padding-top: 10px; } .methods .refs p { font-size: 13px; color: var(--soft); margin: 6px 0; }
+.planhead { margin: 14px 0 6px; font-size: 14px; } .planhead .faint { font-weight: 400; }
+table.plan td { vertical-align: top; padding-top: 10px; padding-bottom: 10px; }
+table.plan .need b { font-size: 26px; line-height: 1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+table.plan .aimbox { width: 92px; }
+.spark { width: 150px; } .spark svg { display: block; }
+.spark .line { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.spark .aim { fill: none; stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.spark .now { fill: var(--panel); stroke: var(--soft); stroke-width: 1.6; } .spark .need { fill: var(--accent); }
+.spark .gauge-ends { font-size: 11px; }
+.planread li { margin: 0 0 8px; max-width: 92ch; }
+.planmore { margin-top: 12px; } .planmore summary .faint { font-weight: 400; }
+table.plan td:nth-child(1) { width: 20%; } table.plan td:nth-child(2) { width: 30%; } table.plan td:last-child { width: 160px; }

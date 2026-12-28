@@ -79,6 +79,10 @@ CALLS = {
     "queue_remove": (engine.queue_remove, ["folder"]),
     "save_picture": (engine.save_picture, ["folder", "name", "data"]),
     "report": (engine.report, ["folder"]),
+    "suspects": (engine.suspects, ["folder"]),
+    "methods": (engine.methods, ["folder"]),
+    "plan_info": (engine.plan_info, []),
+    "plan": (engine.plan, ["kind", "source", "aims", "own"]),
     "open": (engine.open_path, ["path"]),
     "classic": (engine.classic_page, []),
 }

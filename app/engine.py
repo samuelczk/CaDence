@@ -26,11 +26,14 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-for _p in (REPO, REPO / "tools"):
+for _p in (REPO, REPO / "tools", REPO / "app"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import detection_profiles  # noqa: E402
 import trim_start  # noqa: E402
+import methods_text  # noqa: E402
+import plan as planning  # noqa: E402
+import wellcheck  # noqa: E402
 
 VIEWER_VERSION = 2          # tools/viewer_data.py; older files are made again
 
@@ -850,6 +853,89 @@ def suggest_skip(raw: str) -> dict:
                         + f" is over after about {worst:.0f} seconds, so {out['seconds']} seconds is suggested. "
                         "Look at a few traces first: leave the start out only if they slope down there.")
     return out
+
+
+# ── Recordings that stand out from the rest of their plate ──────────────────
+def book_tables(book: Path) -> dict:
+    """A recording workbook's technical sheets as look-up tables, read once and kept:
+    {"summary": {(section, metric): value}, "prov": {field: value}, "first_burst": seconds or None}."""
+    def make():
+        import openpyxl
+        wb = openpyxl.load_workbook(book, read_only=True, data_only=True)
+        try:
+            summary, prov, first = {}, {}, None
+            if "Summary" in wb.sheetnames:
+                for r in wb["Summary"].iter_rows(min_row=2, values_only=True):
+                    if r and len(r) >= 3 and r[0] is not None:
+                        summary[(str(r[0]), str(r[1]))] = r[2]
+            if "Provenance" in wb.sheetnames:
+                for r in wb["Provenance"].iter_rows(min_row=2, values_only=True):
+                    if r and len(r) >= 2 and r[0] is not None:
+                        prov[str(r[0])] = r[1]
+            if "Group Events (bursts)" in wb.sheetnames:
+                rows = list(wb["Group Events (bursts)"].iter_rows(values_only=True))
+                if len(rows) > 1 and "time_seconds" in rows[0]:
+                    c = rows[0].index("time_seconds")
+                    times = [t for t in (_num(r[c]) for r in rows[1:] if len(r) > c) if t is not None]
+                    first = min(times) if times else None
+            return {"summary": summary, "prov": prov, "first_burst": first}
+        finally:
+            wb.close()
+    return cached(("tables", str(book)), mtime(book), make)
+
+
+def check_facts(book: Path) -> dict:
+    """The few numbers app/wellcheck.py judges a recording by. Nothing is measured again
+    beyond two averages of the brightness traces Suite2p already wrote."""
+    import numpy as np
+    plane0, t = book.parent, book_tables(book)
+    get = lambda section, metric: _num(t["summary"].get((section, metric)))
+    fps, minutes = get("Recording", "fps"), get("Recording", "duration_min")
+    out = {"cells": get("Recording", "n_cells_analyzed"),
+           "flash": get("Event amplitude (active,dF/F0)", "median"),
+           "first_burst": t["first_burst"], "seconds": minutes * 60 if minutes else None,
+           "contrast": None, "drop": None}
+    try:
+        F = np.load(plane0 / "F.npy", mmap_mode="r")
+        Fneu = np.load(plane0 / "Fneu.npy", mmap_mode="r")
+        cell = np.flatnonzero(np.load(plane0 / "iscell.npy")[:, 0] > 0.5)
+        if len(cell):
+            f = np.asarray(F[cell], float)
+            inside, ring = f.mean(1), np.asarray(Fneu[cell], float).mean(1)
+            ok = ring > 0
+            if ok.any():
+                out["contrast"] = float(np.median(inside[ok] / ring[ok]))
+            if fps and f.shape[1] / fps >= wellcheck.FADE_MIN_S:
+                whole = f.mean(0)                       # the cells' average brightness, frame by frame
+                at0 = float(np.median(whole[:max(1, int(round(2 * fps)))]))
+                later = float(np.median(whole[int(round(20 * fps)):int(round(30 * fps))]))
+                if at0 > 0:
+                    out["drop"] = 1 - later / at0
+    except Exception:
+        pass                                            # no traces to read: those two hints are skipped
+    return out
+
+
+def suspects(raw: str) -> dict:
+    """Recordings of this folder worth a second look before comparing, with the reason in
+    plain words. A hint, not a verdict: nothing is left out or changed here."""
+    folder = clean_path(raw)
+    facts = {}
+    for rid, book in sorted(plate_books(folder).items()):
+        try:
+            facts[rid] = cached(("check", str(book)), (mtime(book), mtime(book.parent / "F.npy")),
+                                lambda b=book: check_facts(b))
+        except Exception:
+            continue
+    hints = wellcheck.judge(facts)
+    units = {}
+    for rid, found in hints.items():
+        m = WELL_RE.match(rid)
+        for h in found:
+            units.setdefault(m[1] + m[2] if m else rid, []).append(
+                {**h, "rec": rid, "reason": wellcheck.REASON.get(h["kind"])})
+    return {"folder": str(folder), "recordings": hints, "units": units, "judged": len(facts),
+            "enough": len(facts) >= wellcheck.FEWEST, "fewest": wellcheck.FEWEST}
 
 
 def plane0_of(raw: str, rid: str) -> Path:
@@ -1787,6 +1873,232 @@ def series(points, by=None, only=None) -> dict:
 
 
 # ── Pictures of the graphs, made for slides ─────────────────────────────────
+# ── The methods text ────────────────────────────────────────────────────────
+def env_version(env: str, package: str) -> str | None:
+    """The version of a package in one of the install's environments, from its folder name."""
+    base = conda_base() / "envs" / env
+    for pattern in (f"lib/python*/site-packages/{package}-*.dist-info", f"Lib/site-packages/{package}-*.dist-info"):
+        for p in sorted(base.glob(pattern)):
+            return p.name[len(package) + 1:-len(".dist-info")]
+    return None
+
+
+def template_constants() -> tuple[str, dict]:
+    """The analysis notebook's fingerprint (as each run's Provenance records it) and the
+    few fixed counts in it that a methods text states."""
+    import hashlib
+    raw = (REPO / "pipeline" / "event_analysis_template.ipynb").read_bytes()
+    cells = json.loads(raw)["cells"]
+    src = "\n".join(c["source"] if isinstance(c["source"], str) else "".join(c["source"])
+                    for c in cells if c.get("cell_type") == "code")
+    found = {}
+    for name in ("n_sttc_shuffles", "n_network_shuffles", "network_sig_percentile", "baseline_percentile"):
+        m = re.search(rf"^\s*{name}\s*=\s*([0-9]+)\b", src, re.M)
+        if m:
+            found[name] = int(m[1])
+    return hashlib.sha256(raw).hexdigest()[:12], found
+
+
+def _json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def methods(raw: str) -> dict:
+    """The methods text for this folder, from what its result files record; also saved as
+    RESULTS/methods.txt."""
+    folder = clean_path(raw)
+    books = plate_books(folder)
+    if not books:
+        raise Problem("There are no finished results in this folder yet. Analyze its movies first.")
+    sha, consts = template_constants()
+    det = {k: set() for k in ("cellpose_model", "img", "diameter_px", "diameter_um", "cellprob_threshold", "flow_threshold")}
+    got = {k: set() for k in ("fps", "minutes", "um_per_px", "min_diameter_um", "neuropil", "event_sources",
+                              "threshold_std", "sttc_window", "sttc_min_events", "coactivity_window", "boot",
+                              "f0_percentile", "c_model", "c_rate", "c_input", "template")}
+    px_from_file, resampled, dark, family = True, False, [], set()
+    for rid, book in sorted(books.items()):
+        plane0 = book.parent
+        try:
+            t = book_tables(book)
+        except Exception as exc:
+            raise Problem(f"The workbook of {rid} could not be read ({exc}). Is it open in Excel?")
+        S, add = t["summary"], lambda key, v: got[key].add(v) if v is not None else None
+        add("fps", _num(S.get(("Recording", "fps"))))
+        add("minutes", _num(S.get(("Recording", "duration_min"))))
+        for key, name in (("neuropil", "neuropil_coeff"), ("threshold_std", "threshold_std"),
+                          ("sttc_window", "sttc_window_sec"), ("sttc_min_events", "sttc_min_events_per_cell"),
+                          ("coactivity_window", "coactivity_window_sec")):
+            add(key, _num(S.get(("Parameters", name))))
+        add("boot", _num(S.get(("Synchrony - STTC (PRIMARY, event-gated)", "STTC_gated_bootstrap_reps"))))
+        src = S.get(("Events", "event_signal_source"))
+        add("event_sources", str(src) if src else None)
+        add("template", str(t["prov"].get("template_sha256_12") or ""))
+        family.add(str(t["prov"].get("cascade_family") or ""))
+        d = _json(plane0 / "detection_settings.json")
+        for k in det:
+            if d.get(k) is not None:
+                det[k].add(d[k])
+        rule = _json(plane0 / "cell_rule.json")
+        add("min_diameter_um", rule.get("min_diameter_um"))
+        add("um_per_px", rule.get("um_per_px") or d.get("um_per_px"))
+        if rule and "TIF" not in str((rule.get("calibration") or {}).get("source", "TIF")):
+            px_from_file = False
+        casc = _json(plane0 / "cascade_meta.json")
+        if casc and "CASCADE" in str(src):
+            add("c_model", casc.get("model")); add("c_rate", casc.get("model_rate_hz"))
+            add("c_input", casc.get("input_fps")); add("f0_percentile", casc.get("f0_percentile"))
+            resampled = resampled or bool(casc.get("resampled"))
+        n = int(_json(plane0 / "frame_trim.json").get("n_trimmed") or 0)
+        if n:
+            dark.append(n)
+    same_program = got["template"] == {sha}
+    if not same_program:
+        consts = {}
+    if not got["f0_percentile"] and consts.get("baseline_percentile"):
+        got["f0_percentile"].add(consts["baseline_percentile"])
+    in_wells = [r for r in books if WELL_RE.match(r)]
+    wells = sorted({WELL_RE.match(r)[1] + WELL_RE.match(r)[2] for r in in_wells})
+    per_well = sorted({sum(1 for r in in_wells if r.startswith(w)) for w in wells})
+    key = {"GC8s": "jgcamp8s", "GC8f": "jgcamp8f"}.get(next(iter(family - {""}), "")) if len(family - {""}) == 1 \
+        else None                                   # the firing model says which sensor it was read as
+    clump = _clump_read(folder)
+    comparison = None
+    try:
+        res = compare_info(str(folder)).get("result")
+        if res:
+            comparison = {"names": res["names"], "counts": res["counts"], "only": res.get("only"),
+                          "left_out": res.get("excluded") or {}}
+    except Problem:
+        pass
+    facts = {"version": ".".join(version().split(".")[:3]),          # a built app adds the build time as a fourth part
+             "n_rec": len(books), "n_wells": len(wells) or None, "per_well": per_well,
+             "fps": got["fps"], "minutes": got["minutes"], "um_per_px": got["um_per_px"],
+             "trimmed_s": trim_start.trimmed_seconds(folder),
+             "dark_frames": len(dark), "dark_max": max(dark) if dark else 0,
+             "det": det if any(det.values()) else None, "min_diameter_um": got["min_diameter_um"],
+             "px_from_file": px_from_file, "neuropil": got["neuropil"], "f0_percentile": got["f0_percentile"],
+             "short": any(m < 2 for m in got["minutes"]), "event_sources": got["event_sources"],
+             "cascade": {"model": got["c_model"], "rate": got["c_rate"], "input_fps": got["c_input"],
+                         "resampled": resampled} if got["c_model"] else None,
+             "threshold_std": got["threshold_std"], "sttc_window": got["sttc_window"],
+             "sttc_min_events": got["sttc_min_events"], "boot": got["boot"],
+             "coactivity_window": got["coactivity_window"], "consts": consts,
+             "versions": {"suite2p": env_version("suite2p", "suite2p"), "cellpose": env_version("suite2p", "cellpose")},
+             "clumping": {"version": clump.get("version"), "settings": clump["settings"]}
+             if clump and clump.get("settings") else None,
+             "min_active": MIN_ACTIVE, "comparison": comparison,
+             "sensor": next((s["name"] for s in SENSORS if s["key"] == key), None)}
+    out = methods_text.compose(facts)
+    if not same_program:
+        out["notes"].append("These movies were analyzed with another version of the program than the one "
+                            "installed now, so a few fixed counts (how many surrogates) are left out of the "
+                            "text. Analyze the folder again to have them written in.")
+    path = folder / "RESULTS" / "methods.txt"
+    path.parent.mkdir(exist_ok=True)
+    made = time.strftime("%Y-%m-%d %H:%M")
+    path.write_text(f"Methods text for {folder.name}, written by CaDence on {made}.\n"
+                    "Read it against what you did: the program only knows what its own files record.\n"
+                    "The Suite2p and Cellpose versions named are the ones installed on this computer today.\n\n"
+                    + out["text"] + "\n\nTo add by hand\n" + "\n".join("- " + x for x in out["fill"])
+                    + ("\n\nWorth knowing\n" + "\n".join("- " + x for x in out["notes"]) if out["notes"] else "")
+                    + "\n", encoding="utf-8")
+    return {**out, "file": str(path), "made": made, "folder": str(folder)}
+
+
+# ── How many plates would it take? ──────────────────────────────────────────
+def plan_info() -> dict:
+    """What a plan can start from: comparisons across plates, and comparisons on one plate."""
+    plates = [{"id": r["folder"], "title": r.get("title"), "made": r.get("made"), "groups": r.get("groups"),
+               "plates": r.get("plates"), "only": r.get("only")} for r in paired_saved("plates")]
+    wells = []
+    for f in known_folders():
+        s = plate_summary(f) if f.is_dir() else None
+        if not s or s["kind"] != "wells":
+            continue
+        for res in load_map(f, "wells")["results"].values():
+            if res and Path(res.get("workbook", "")).is_file() and len(res.get("names") or []) >= 2:
+                wells.append({"id": res["workbook"], "name": s["name"], "names": res["names"][:2],
+                              "counts": res["counts"][:2], "made": res.get("made"), "by": res.get("by"),
+                              "only": res.get("only"), "example": s["example"]})
+    return {"plates": plates, "wells": wells, "alpha": planning.ALPHA, "power": planning.POWER,
+            "most": planning.MOST, "fewest": planning.FEWEST, "curve_to": planning.CURVE_TO}
+
+
+def plan(kind: str, source=None, aims=None, own=None) -> dict:
+    """How many plates (kind "plates"), or wells in each group on one plate ("wells"), would
+    give a good chance of finding each measure's difference. `aims` gives, per measure, the
+    smallest difference worth finding, in place of the one seen. "own": typed numbers."""
+    import numpy as np
+    aims = {str(k): abs(v) for k, v in ((k, _num(v)) for k, v in (aims or {}).items()) if v}
+    rows, notes = [], []
+    if kind == "own":
+        own = own or {}
+        design = "wells" if own.get("design") == "wells" else "plates"
+        diff, sd = _num(own.get("diff")), _num(own.get("sd"))
+        if not diff or not sd or sd <= 0:
+            raise Problem("Type a difference and a spread, both above zero.")
+        r = planning.plan(abs(diff), sd, 10 ** 6, design)       # typed numbers are taken as given
+        r.update(cautious=None, sd_upper=None)
+        return {"kind": "own", "design": design, "title": "Your own numbers", "a": None, "b": None,
+                "rows": [{"measure": "Your numbers", "title": "Your numbers", "pct": False, "have": None,
+                          "headline": True, **r}], "notes": notes}
+    path = clean_path(source or "")
+    if kind == "plates":
+        if path.resolve().parent != paired_root().resolve() or not (path / "result.json").is_file():
+            raise Problem("That comparison is not there any more. Make it again under \"Compare across plates\".")
+        res = json.loads((path / "result.json").read_text(encoding="utf-8"))
+        a, b = res["groups"][:2]
+        for row in [*res.get("headline", []), *res.get("more", [])]:
+            pr = next((x for x in row.get("pairs", []) if x["a"] == a and x["b"] == b), None)
+            if not pr or not pr.get("n"):
+                continue
+            r = planning.plan(pr.get("diff"), pr.get("sd"), pr["n"] - 1, "plates", aims.get(row["measure"]))
+            rows.append({"measure": row["measure"], "pct": row.get("pct", False), "have": pr["n"],
+                         "mean_a": pr.get("mean_a"), "mean_b": pr.get("mean_b"), **r})
+        n = max((r["have"] for r in rows), default=0)
+        if n == 2:
+            notes.append("This comparison has two plates, so the spread between plates rests on a single pair "
+                         "of numbers. Treat every count here as a very rough guide.")
+        title = res.get("title") or path.name
+    elif kind == "wells":
+        import figures
+        if path.suffix.lower() != ".xlsx" or not path.is_file() or not allowed(path):
+            raise Problem("That comparison is not there any more. Make it again under \"Compare my groups\".")
+        try:
+            table = figures.read_key_numbers(path)
+        except Exception as exc:
+            raise Problem(f"The comparison file could not be read ({exc}). Is it open in Excel?")
+        names = list(table["groups"])
+        if len(names) < 2:
+            raise Problem("That comparison has fewer than two groups.")
+        a, b = names[:2]
+        for row in table["rows"]:
+            va = [v for w in table["groups"][a] if (v := row["values"].get(w)) is not None]
+            vb = [v for w in table["groups"][b] if (v := row["values"].get(w)) is not None]
+            if not va or not vb:
+                continue
+            sd, df = planning.pooled_sd(va, vb)
+            r = planning.plan(float(np.mean(vb) - np.mean(va)), sd, df, "wells", aims.get(row["measure"]))
+            rows.append({"measure": row["measure"], "pct": row["pct"], "have": min(len(va), len(vb)),
+                         "mean_a": float(np.mean(va)), "mean_b": float(np.mean(vb)), **r})
+        notes.append("This plans wells on ONE plate. Wells on a plate share the same cells and the same day, "
+                     "so more wells make this plate's answer firmer; they do not show that it repeats. "
+                     "For that, plan plates.")
+        title = path.stem.replace("_plate_comparison", "")
+    else:
+        raise Problem("Choose what to plan from.")
+    for r in rows:
+        words = next((w for start, w in PAIRED_HEADLINES if r["measure"].startswith(start)), None)
+        r.update(title=words or r["measure"], headline=words is not None)
+    order = [start for start, _ in PAIRED_HEADLINES]
+    rows.sort(key=lambda r: (not r["headline"], next((i for i, s in enumerate(order) if r["measure"].startswith(s)), 99)))
+    return {"kind": kind, "design": kind, "title": title, "a": a, "b": b, "rows": rows, "notes": notes,
+            "source": str(path)}
+
+
 def _slide_source(raw: str) -> Path:
     src = clean_path(raw)
     if src.suffix.lower() not in (".xlsx", ".json") or not src.is_file() or not allowed(src):

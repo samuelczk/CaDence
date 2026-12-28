@@ -135,6 +135,30 @@ Three more tools came on 2026-12-28, all repo-native (the lab has no copy to kee
   firing cells, togetherness, or cells found). There is deliberately **no built-in pass
   mark**; the person can type their own limit, kept in `app_state.json`. The pixel size is
   read from the TIF, else asked for; never guessed.
+- **Hints on wells that stand out** (`wellcheck.py`, `engine.suspects`; not released):
+  every recording is set against the rest of its own plate, from numbers the analysis
+  already wrote plus two averages of Suite2p's brightness traces. Four hints: cells that
+  barely stand out from the ring around them (hazy or out of focus), far fewer cells, much
+  smaller flashes, and a network burst in the first 5 s of a movie whose cells are fading.
+  "Far below" = under a share of the plate's middle value AND more than 3 robust spreads
+  under it, with at least 6 recordings. They join the `!` marks and "Worth knowing", and
+  "Compare my groups" lists them with a **Leave out** button that fills in the reason.
+  Nothing is ever left out by the program.
+- **Methods text** (`methods_text.py`, `engine.methods`; button on the whole-plate view and
+  next to a comparison): the paragraphs for a paper's methods section, written from what
+  the folder's files record (`detection_settings.json`, `cell_rule.json`,
+  `cascade_meta.json`, each workbook's Summary and Provenance sheets, the plate map, the
+  clumping file), with the papers to cite and a list of what only the person knows. A
+  sentence is written only when its fact was found. The fixed counts that are not in any
+  result file (500 and 200 surrogates, the 99th percentile) are read from the notebook
+  template and written only when the recordings' `template_sha256_12` matches the
+  installed template. Saved as `RESULTS/methods.txt`. **When the science code changes what
+  a step means, change the sentence in `methods_text.py` in the same pull request.**
+- **How many plates?** (under Tools; `plan.py`, `engine.plan`): starts from a saved
+  comparison across plates (plans plates, paired t-test), a comparison on one plate (plans
+  wells per group, two-sample t-test) or typed numbers, and gives the fewest that find the
+  difference 4 times out of 5 at p < 0.05, a "to be safe" count with the spread at its
+  80% upper limit, and a small curve. A box per measure plans for another difference.
 - **Cell settings**: built-in and own settings, with a preview of the outlines.
 
 Cautions state facts already in the results; none of them changes a number. The lines
@@ -271,6 +295,19 @@ and it is what lets several people share one install.)
 - **Windows by hand.** The Windows program builds and set itself up on GitHub's Windows
   machine (2026-12-27); nobody has clicked through it on a PC yet. The three tools of
   2026-12-28 were tried on a Mac only.
+- **The hints on wells were never tried on a real plate.** Their marks (0.8x, 0.25x, 0.5x
+  of the plate's middle value; a burst within 5 s with 10% fading) were chosen by
+  reasoning on 2026-12-28 with the raw movies away, and checked only on made-up numbers
+  and on a copy of the example movies with one well made hazy by hand. Try them on the
+  September and November plates before trusting which wells they point at, and change the
+  marks in `wellcheck.py` if they point at too many or too few.
+- **The methods text was read against the code, not by a second person.** It was written
+  from the notebook template and `pipeline_fixes.py` as they are in this repo; nobody who
+  writes methods sections has read it yet. The Suite2p and Cellpose versions it names are
+  the installed ones, not ones recorded at the time of the run.
+- **"How many plates?" is a planning guide.** The arithmetic agrees with textbook values
+  and with a simulation, but it plans each measure alone, assumes bell-curve scatter, and
+  starts from a difference that few plates tend to overstate. The screen says all of this.
 - **The 2026-12-28 tools on real plates.** Tried on the example movies and on copies of
   them (three "plates", whole movies against movies with 10, 15 and 20 s left out). Not yet
   on a plate filmed in four places per well (`_s1`..`_s4`), not on a real drug experiment,
