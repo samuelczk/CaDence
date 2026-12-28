@@ -112,6 +112,9 @@ const S = {
          clumps: false, map: null, mapLayer: 0 },
   others: [], queue: [],
   clump: null,                       // how clumped each recording of the open folder is
+  hints: null,                       // recordings of the open folder that stand out from the rest
+  methods: null,                     // the methods text of the open folder, once asked for
+  plan: { info: null, kind: null, source: null, res: null, busy: false, aims: {}, own: { diff: "", sd: "", design: "plates" } },
   cmp: newCompare(),
   pair: { info: null, plates: [], by: null, only: null, busy: false, res: null, points: newPoints(), cby: null, cbusy: false, cres: null },
   suggest: null,
@@ -121,7 +124,7 @@ const S = {
 };
 const PAGES = [["home", "Start", ""], ["analyze", "Analyze my movies", "1"], ["results", "Look at the cells", "2"],
                ["compare", "Compare my groups", "3"]];
-const TOOLS = [["across", "Compare across plates"], ["change", "Before and after"],
+const TOOLS = [["across", "Compare across plates"], ["change", "Before and after"], ["plan", "How many plates?"],
                ["check", "Check before filming"], ["settings", "Cell settings"]];
 const FOOT = [["help", "Help"]];
 // The side bar's signs: line drawings, so they stay sharp at any size and take the text's colour.
@@ -129,6 +132,7 @@ const ICONS = {
   home: "M4 11.2 12 4.5l8 6.7M6.2 9.6V19h4.3v-5h3v5h4.3V9.6",
   across: "M4 6.5h9.5v9.5H4zM10.5 9.5H20V19h-9.5z",
   change: "M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19",
+  plan: "M4 19.5h16M6.5 16v-3.5M11 16V9M15.5 16V5.5",
   check: "M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM8.6 12.2l2.4 2.4 4.6-4.9",
   settings: "M4.5 7.5h7M16 7.5h3.5M4.5 16.5h3.5M12.5 16.5h7M13.8 5.3a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM10.2 14.3a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z",
   help: "M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM9.7 9.8a2.4 2.4 0 1 1 3.5 2.1c-.8.4-1.2.9-1.2 1.7M12 16.3v.2",
@@ -190,6 +194,7 @@ function go(page) {
     if (page === "compare") loadCompare().catch(oops);
     if (page === "settings") loadSettings().catch(oops);
     if (page === "check") loadCheck().catch(oops);
+    if (page === "plan") loadPlan();
     if (page === "across" || page === "change") { S.slides = newSlides(); loadPaired(); }
     if (page === "compare") S.slides = newSlides();
     if (page === "home") call("home").then((r) => { S.home = r; S.queue = r.queue || []; if (S.page === "home") render(); }).catch(oops);
@@ -250,7 +255,7 @@ function renderPage() {
   if (leaving) return;                               // the old page is on its way out; the new one is drawn when it has gone
   page.className = "page" + (S.page === "results" ? " wide" : "");
   const draw = { home: homePage, analyze: analyzePage, results: resultsPage, compare: comparePage,
-                 settings: settingsPage, help: helpPage, check: checkPage, across: acrossPage, change: changePage }[S.page];
+                 settings: settingsPage, help: helpPage, check: checkPage, across: acrossPage, change: changePage, plan: planPage }[S.page];
   page.replaceChildren(...[draw()].flat(9).filter((x) => x != null && x !== false));   // an empty slot must not show as the word "null"
   entrances(page);
   if (S.page === "results") afterResultsRender();
@@ -282,7 +287,7 @@ async function openFolder(path, page) {
   S.res = { ...S.res, list: null, rec: null, data: null, fire: null, sel: null, trace: null, view: { k: 1, x: 0, y: 0 },
             mode: "plate", net: { ...S.res.net, on: false, pairs: null } };
   clearTimeout(mapTimer); mapTimer = 0;
-  S.res.map = null; S.clump = null;
+  S.res.map = null; S.clump = null; S.hints = null; S.methods = null;
   S.cmp = newCompare();
   go(page || "analyze");
   refreshStatus();
@@ -368,7 +373,7 @@ function refreshStatus() {
     const was = S.status && S.status.state;
     S.status = st;
     if (was === "running" && st.state !== "running") {
-      await refreshFolder(); S.res.list = null; S.cmp.info = null; S.clump = null; S.res.map = null;
+      await refreshFolder(); S.res.list = null; S.cmp.info = null; S.clump = null; S.hints = null; S.methods = null; S.res.map = null;
       toast(st.outcome === "all" ? "The analysis is finished." : "The analysis has ended.");
       if (native) native.postMessage({ cmd: "runEnded", name: S.folder.name, ok: st.outcome === "all" });
       else runEndedNotice();
@@ -596,9 +601,22 @@ async function loadResults() {
     if (S.page === "results") render();
   }
   if (!R.map) call("compare_info", { folder: S.folder.path }).then((info) => { R.map = info; if (S.page === "results" && R.mode === "plate") render(); }).catch(() => {});
-  loadClumping();
+  loadClumping(); loadHints();
   if (R.rec && !R.data && R.mode === "one") await loadRecording(R.rec);
 }
+// Recordings that stand out from the rest of their plate (hazy, few cells, small flashes, a fading start).
+// Read once per folder from numbers the analysis already wrote; a hint to look, never a verdict.
+async function loadHints() {
+  if (!S.folder) return;
+  const path = S.folder.path;
+  if (S.hints && S.hints.of === path) return;
+  const mine = S.hints = { of: path, data: null };
+  try { mine.data = await call("suspects", { folder: path }); } catch (e) { return; }
+  if (S.hints !== mine) return;
+  if (S.page === "compare" || (S.page === "results" && (S.res.mode === "plate" || M.state === "off"))) render();
+}
+const hintsOf = (id) => (S.hints && S.hints.data && S.hints.data.recordings[id]) || [];
+const cautionsOf = (r) => r ? [...(r.warnings || []), ...hintsOf(r.id).map((x) => x.words)] : [];
 // How clumped each recording is. Measured once per folder (a second or so per recording), then kept.
 async function loadClumping() {
   if (!S.folder || !S.res.list || !S.res.list.length) return;
@@ -735,7 +753,7 @@ function resultsPage() {
       h("b", {}, "Whole plate"), h("span", {}, `all ${R.list.length} recordings at a glance`)) : null,
     R.list.map((r) =>
     h("button", { class: !plate && r.id === R.rec ? "on" : "", onclick: () => loadRecording(r.id) },
-      h("b", {}, r.id, r.warnings && r.warnings.length ? h("i", { class: "flag", title: r.warnings.join("\n") }, "!") : null),
+      h("b", {}, r.id, cautionsOf(r).length ? h("i", { class: "flag", title: cautionsOf(r).join("\n") }, "!") : null),
       h("span", {}, r.analyzed ? `${r.tiles[0].value} cells · ${r.tiles[1].value} fired · together ${short(r.tiles[3].value)}`
         : (r.note || "cells found, activity not measured yet")))));
   if (plate) return h("div", { class: "split" }, list, h("div", { "data-part": "plate" }, plateOverview()));
@@ -750,7 +768,7 @@ function resultsPage() {
   if (!d) { right.append(skel("panel", "Opening the recording…")); return h("div", { class: "split" }, list, right); }
   if (!d.analyzed) right.append(h("div", { class: "note warn" }, "The cells of this movie were found, but its activity has not been measured yet. Go to ",
     h("b", {}, "Analyze my movies"), " and press Start to finish it."));
-  const cautions = [...((rec && rec.warnings) || []), ...((R.fire && R.fire.warnings) || [])];
+  const cautions = [...cautionsOf(rec), ...((R.fire && R.fire.warnings) || [])];
   if (cautions.length) right.append(h("div", { class: "note warn" }, h("b", {}, cautions.length === 1 ? "Worth knowing: " : "Worth knowing:"),
     cautions.length === 1 ? cautions[0] : h("ul", { class: "plain" }, cautions.map((w) => h("li", {}, w)))));
   const nCells = d.cells.filter((c) => c.cell).length, nSmall = d.cells.length - nCells;
@@ -1111,6 +1129,7 @@ function plateOverview() {
   right.append(h("div", { class: "row", style: { marginBottom: "12px" } },
     h("h1", { class: "grow", style: { margin: 0, whiteSpace: "nowrap", minWidth: "max-content" } }, "Whole plate"),
     done.length ? h("button", { class: "btn", onclick: makeReport, title: "One page with every recording and the comparison, to print or share" }, "Make a report") : null,
+    done.length ? h("button", { class: "btn", onclick: openMethods, title: "What was done to these movies, written out for a paper's methods section" }, "Methods text") : null,
     h("button", { class: "btn", onclick: () => call("open", { path: S.folder.path + "/RESULTS" }).catch(oops) }, "Open RESULTS"),
     h("button", { class: "btn primary", onclick: () => go("compare") }, "Next: compare")));
   if (!done.length) { right.append(h("div", { class: "note warn" }, "Nothing here has been fully analyzed yet. Go to ", h("b", {}, "Analyze my movies"), " and press Start.")); return right; }
@@ -1143,11 +1162,11 @@ function plateOverview() {
         (r.analyzed ? "\n" + r.tiles.map((x) => `${x.label}: ${short(x.value) || "–"}`).join("\n") : "\nnot analyzed yet") +
         (c && c.used ? `\nCells in clumps: ${clumpText(r)}` : "") +
         (off !== undefined ? `\nLeft out of the comparisons: ${off || "no reason given"}` : "") +
-        (r.warnings && r.warnings.length ? "\n\n" + r.warnings.join("\n") : ""),
+        (cautionsOf(r).length ? "\n\n" + cautionsOf(r).join("\n") : ""),
       onclick: () => loadRecording(r.id) },
       small ? (quad ? "s" + quad : "") : h("b", {}, r.id), h("span", {}, v == null ? "–" : textOf(r)),
       gi != null && !small ? h("i", { class: "gstripe", style: { background: gcol(gi) } }) : null,
-      r.warnings && r.warnings.length ? h("i", { class: "flag" }, "!") : null);
+      cautionsOf(r).length ? h("i", { class: "flag" }, "!") : null);
   };
   const byWell = new Map(), loose = [];
   for (const r of R.list) { if (r.well) { if (!byWell.has(r.well)) byWell.set(r.well, []); byWell.get(r.well).push(r); } else loose.push(r); }
@@ -1181,8 +1200,9 @@ function plateOverview() {
     [...byWell.values()].some((x) => x.length > 1) ? "A well filmed in several places shows one small square per place (s1, s2, …). " : "",
     "A ! marks a recording with something worth knowing; point at it to read what."));
   right.append(card);
+  if (methodsPanel()) right.append(methodsPanel());
   const sameText = new Map();          // one line per caution, with every recording it applies to
-  for (const r of R.list) for (const w of r.warnings || []) {
+  for (const r of R.list) for (const w of cautionsOf(r)) {
     const key = w;
     if (!sameText.has(key)) sameText.set(key, { text: w, recs: [] });
     sameText.get(key).recs.push(r.id);
@@ -1190,7 +1210,10 @@ function plateOverview() {
   if (sameText.size) right.append(h("div", { class: "card" }, h("h2", {}, "Worth knowing"),
     h("table", { class: "t" }, [...sameText.values()].map((g) => h("tr", {},
       h("td", { style: { width: "30%" } }, g.recs.map((id, i) => [i ? ", " : "", h("button", { class: "btn link", onclick: () => loadRecording(id) }, id)])),
-      h("td", { class: "muted" }, g.recs.length > 1 ? g.text.replace(/^This movie is/, "These movies are").replace(/^No cell fired in this movie/, "No cell fired in these movies").replace(/of this movie out\.$/, "of these movies out.") : g.text))))));
+      h("td", { class: "muted selectable" }, g.recs.length > 1 ? g.text.replace(/^This movie is/, "These movies are").replace(/^No cell fired in this movie/, "No cell fired in these movies").replace(/of this movie out\.$/, "of these movies out.") : g.text)))),
+    S.hints && S.hints.data && Object.keys(S.hints.data.recordings).length ? h("p", { class: "faint", style: { margin: "10px 0 0" } },
+      "Where a recording is set against \"the other wells\", that is a hint to look at it, not a verdict: the marks were set by reasoning and have not been checked on many real plates yet. To leave a well out of a comparison, go to ",
+      h("button", { class: "btn link", onclick: () => go("compare") }, "Compare my groups"), ".") : null));
   right.append(h("div", { class: "card" }, h("h2", {}, "Every recording"),
     h("div", { style: { overflowX: "auto" } }, h("table", { class: "t aligned" }, h("tr", {}, h("th", {}, "Recording"), labels.map((l) => h("th", { class: "num" }, l)), clumped ? h("th", { class: "num" }, "Cells in clumps") : null),
       R.list.map((r) => h("tr", { class: "click", onclick: () => loadRecording(r.id) }, h("td", {}, h("b", {}, r.id)),
@@ -1198,6 +1221,47 @@ function plateOverview() {
           : h("td", { colspan: labels.length, class: "muted" }, r.note || "cells found, activity not measured yet"),
         clumped ? h("td", { class: "num", title: (clumpOf(r.id) || {}).why || "" }, clumpText(r) || "–") : null))))));
   return right;
+}
+// The methods text: what was done to this folder's movies, written from what its result files record.
+async function openMethods() {
+  if (!S.folder) return;
+  const mine = S.methods = { of: S.folder.path, data: null, busy: true };
+  render();
+  try { mine.data = await call("methods", { folder: mine.of }); }
+  catch (e) { if (S.methods === mine) S.methods = null; oops(e); render(); return; }
+  mine.busy = false;
+  if (S.methods !== mine) return;
+  render();
+  const el = $("methods"); if (el) el.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "nearest" });
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {                                       // a window without the clipboard permission: the old way
+    const box = h("textarea", { style: { position: "fixed", opacity: 0 } }); box.value = text;
+    document.body.append(box); box.select();
+    const ok = document.execCommand("copy"); box.remove();
+    if (!ok) { toast("Could not copy. Select the text and copy it by hand.", true); return; }
+  }
+  toast("Copied.");
+}
+function methodsPanel() {
+  const X = S.methods;
+  if (!X || !S.folder || X.of !== S.folder.path) return null;
+  if (X.busy) return h("div", { class: "card", id: "methods" }, h("h2", {}, "Methods text"), skel("lines", "Reading what was done to each movie…"));
+  const d = X.data;
+  return h("div", { class: "card", id: "methods" },
+    h("div", { class: "row", style: { marginBottom: "8px" } }, h("h2", { class: "grow" }, "Methods text"),
+      h("button", { class: "btn primary", onclick: () => copyText(d.text) }, "Copy the text"),
+      h("button", { class: "btn", onclick: () => call("open", { path: d.file }).catch(oops) }, "Open the file"),
+      h("button", { class: "btn", title: "Close", "aria-label": "Close the methods text", onclick: () => { S.methods = null; render(); } }, "Close")),
+    h("p", { class: "muted" }, "What the program did to these movies, with the settings it really used, written for the methods section of a paper or a thesis. Read it against what you did and put it in your own words where you like. The Suite2p and Cellpose versions named are the ones installed on this computer today. Saved as methods.txt in the RESULTS folder."),
+    d.notes.map((n) => h("div", { class: "note warn" }, n)),
+    h("div", { class: "methods selectable" }, d.text.split("\n\n").map((para) => para.startsWith("References\n")
+      ? h("div", { class: "refs" }, h("b", {}, "References"), para.split("\n").slice(1).map((r) => h("p", {}, r)))
+      : h("p", {}, para))),
+    h("h3", { style: { margin: "16px 0 6px" } }, "For you to add"),
+    h("p", { class: "muted", style: { margin: "0 0 4px" } }, "The program cannot know these, and a methods section needs them:"),
+    h("ul", { class: "plain" }, d.fill.map((x) => h("li", {}, x))));
 }
 async function makeReport() {
   try {
@@ -1430,6 +1494,7 @@ async function saveMap() {
 async function loadCompare() {
   if (!S.folder) return;
   const C = S.cmp;
+  loadHints();
   try {
     const info = await call("compare_info", { folder: S.folder.path });
     C.error = null;
@@ -1573,6 +1638,8 @@ function comparePage() {
       h("div", { class: "row", style: { gap: "6px", flexWrap: "wrap" } }, OUT_REASONS.map((r) => h("button", { class: "btn small" + (C.outReason === r ? " primary" : ""), onclick: () => { C.outReason = r; render(); } }, r)))) : null);
 
   // What a well is under every label, for the tooltip.
+  const HU = (S.hints && S.hints.data && S.hints.data.units) || {};
+  const hintLines = (u) => (HU[u] || []).map((x) => (x.rec !== u ? x.rec + ": " : "") + x.words);
   const allOf = (u) => C.layers.map((l, k) => { const gi = groupOf(u, l); return gi < 0 ? null : `${layerName(k)}: ${groupName(l, gi)}`; }).filter(Boolean);
   let picker;
   if (wells) {
@@ -1585,8 +1652,9 @@ function comparePage() {
           if (!has.has(w)) return h("td", {}, h("div", { class: "well none" }, "·"));
           const off = w in C.excluded;
           return h("td", {}, h("button", { class: "well has" + (gi >= 0 ? " in" : "") + (off ? " out" : ""), style: gi >= 0 ? { background: col(gi) } : {},
-            title: [w, ...allOf(w), off ? `Left out of every comparison: ${C.excluded[w] || "no reason given"}` : null].filter(Boolean).join("\n"), onclick: () => paint([w]) },
-            h("span", {}, w), gi >= 0 ? h("span", { "data-gname": gi, style: { fontWeight: 500, fontSize: "11px" } }, L.groups[gi].name.slice(0, 8)) : null));
+            title: [w, ...allOf(w), off ? `Left out of every comparison: ${C.excluded[w] || "no reason given"}` : null, ...hintLines(w)].filter(Boolean).join("\n"), onclick: () => paint([w]) },
+            h("span", {}, w), gi >= 0 ? h("span", { "data-gname": gi, style: { fontWeight: 500, fontSize: "11px" } }, L.groups[gi].name.slice(0, 8)) : null,
+            HU[w] && !off ? h("i", { class: "flag" }, "!") : null));
         }))));
   } else {
     picker = h("table", { class: "t", style: { maxWidth: "520px" } }, info.recordings.map((rid) => {
@@ -1600,6 +1668,16 @@ function comparePage() {
         h("td", {}, h("button", { class: "btn link", onclick: () => leaveOut([rid]) }, rid in C.excluded ? "Put back" : "Leave out")));
     }));
   }
+  const look = Object.keys(HU).filter((u) => (wells ? info.wells : info.recordings).includes(u)).sort();
+  const lookBox = look.length ? h("div", { class: "outlist looklist" },
+    h("div", {}, h("b", {}, `Worth a look before you compare (${look.length})`),
+      h("span", { class: "faint" }, "  Hints, not verdicts: open the " + unit + ", look, then decide. Nothing is left out unless you say so.")),
+    look.map((u) => { const off = u in C.excluded, first = HU[u].find((x) => x.reason);
+      return h("div", { class: "lookrow" }, h("span", { class: "chip warn" }, u),
+        h("div", { class: "grow" }, HU[u].map((x) => h("div", { class: "muted selectable" }, x.rec !== u ? h("b", {}, x.rec + ": ") : null, x.words))),
+        h("button", { class: "btn link", onclick: () => { S.res.mode = "one"; S.res.rec = HU[u][0].rec; S.res.data = null; go("results"); } }, "Look at it"),
+        off ? h("span", { class: "faint" }, "left out") : first ? h("button", { class: "btn small", title: `Leaves ${u} out of every comparison, with the reason "${first.reason}". You can put it back.`,
+          onclick: () => { C.excluded[u] = first.reason; mapChanged(); } }, "Leave out") : null); })) : null;
   const others = (C.others || []).filter((o) => wells);
   out.push(h("div", { class: "card" },
     h("div", { class: "row" }, h("h2", { class: "grow" }, h("span", { class: "stepn" }, "1"), wells ? "What is in each well?" : "What is each recording?"),
@@ -1610,6 +1688,7 @@ function comparePage() {
       C.layers.length === 1 ? " If the wells differ in a second way too, for example the coating they grow on, add a label for it." : ""),
     tabs, adding,
     h("div", { class: "row", style: { alignItems: "flex-start", gap: "28px", marginTop: "12px" } }, h("div", { style: { overflowX: "auto" } }, picker), groupsBox),
+    lookBox,
     nOut ? h("div", { class: "outlist" }, h("b", {}, `Left out of every comparison (${nOut})`),
       h("span", { class: "faint" }, "  They stay in the plate map and in the Excel file's notes, with the reason."),
       Object.keys(C.excluded).sort().map((u) => h("div", { class: "row" }, h("span", { class: "chip warn" }, u),
@@ -1659,6 +1738,7 @@ function comparePage() {
         h("span", { class: "faint", style: { fontWeight: 400 } }, `  ${res.names.map((n, i) => `${n}: ${res.counts[i]}`).join(" · ")}` + (res.only ? ` · only ${res.only.layer} ${res.only.value}` : "") + ` · made ${res.made}`)),
       h("button", { class: "btn", onclick: () => call("open", { path: res.workbook }).catch(oops) }, "Open the Excel file"),
       h("button", { class: "btn", onclick: makeReport, title: "One page with every recording and the comparison, to print or share" }, "Make a report"),
+      h("button", { class: "btn", onclick: openMethods, title: "What was done to these movies and how the groups were compared, written out for a paper's methods section" }, "Methods text"),
       C.info && C.info.kind === "wells" ? h("button", { class: "btn", onclick: () => openSlides(res.workbook, `${S.folder.name}: ${res.names.join(" against ")}`), title: "The graphs at slide size" }, "Slides and figures") : null,
       h("button", { class: "btn", onclick: () => call("open", { path: res.workbook.replace(/[\\/][^\\/]+$/, "") }).catch(oops) }, "Open its folder")));
     if (C.edited && !C.fresh.has(key)) card.append(h("div", { class: "note warn" }, "You changed the plate map since this comparison. Press Compare to update it."));
@@ -1687,6 +1767,7 @@ function comparePage() {
       h("div", { style: { overflowX: "auto" } }, h("table", { class: "t selectable" }, h("tr", {}, t.head.map((x) => h("th", {}, x))),
         t.rows.map((r) => h("tr", {}, r.map((v, i) => h("td", { class: i ? "num" : "" }, v)))))));
     out.push(card);
+    out.push(methodsPanel());
     out.push(slidePanel());
   }
   if (made.length) out.push(h("div", { class: "card flat" }, h("h3", {}, res ? "Other comparisons of this plate" : "Comparisons you made before"),
@@ -1961,6 +2042,122 @@ function changePage() {
     P.cres = r; if (old.length >= 2) P.points = old.map((q) => ({ path: q.path, label: q.label || "" }));
     P.cby = r.by || null; S.slides = newSlides(); render(); },
     (r) => (r.points ? r.points.map((q) => q.name).join(" → ") : `${r.before_name} → ${r.after_name}`) + (r.by ? ` · by ${r.by}` : "")));
+  return out;
+}
+
+// ── How many plates would it take? ──────────────────────────────────────────
+async function loadPlan() {
+  const P = S.plan;
+  try { P.info = await call("plan_info"); } catch (e) { oops(e); return; }
+  if (P.kind && P.kind !== "own" && ![...P.info.plates, ...P.info.wells].some((x) => x.id === P.source)) { P.kind = null; P.source = null; P.res = null; }
+  if (S.page === "plan") render();
+}
+async function runPlan(kind, source) {
+  const P = S.plan;
+  if (kind !== P.kind || source !== P.source) P.aims = {};
+  P.kind = kind; P.source = source || null; P.busy = true;
+  if (kind === "own" && !(parseFloat(P.own.diff) && parseFloat(P.own.sd) > 0)) { P.res = null; P.busy = false; render(); return; }
+  try { P.res = await call("plan", { kind, source: P.source, aims: P.aims, own: P.own }); }
+  catch (e) { P.res = null; oops(e); }
+  P.busy = false;
+  if (S.page === "plan") render();
+}
+// The chance of finding the difference against how many plates: a small line, with the 80% mark and where you are now.
+function planCurve(r, have) {
+  if (!r.curve || !r.curve.length) return null;
+  const W = 150, H = 46, n0 = r.curve[0][0], n1 = r.curve[r.curve.length - 1][0];
+  const x = (n) => 4 + (n - n0) / (n1 - n0) * (W - 8), y = (p) => H - 5 - p * (H - 10);
+  const at = (n) => (r.curve.find((c) => c[0] === n) || [0, null])[1];
+  return h("div", { class: "spark", title: r.curve.filter((c) => c[0] <= 12 || c[0] % 4 === 0).map((c) => `${c[0]}: ${Math.round(c[1] * 100)}%`).join("   ") },
+    svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, "aria-hidden": "true" },
+      svgEl("path", { class: "aim", d: `M4 ${y(0.8)}H${W - 4}` }),
+      svgEl("path", { class: "line", d: r.curve.map((c, i) => (i ? "L" : "M") + x(c[0]).toFixed(1) + " " + y(c[1]).toFixed(1)).join("") }),
+      have != null && at(have) != null ? svgEl("circle", { class: "now", cx: x(have), cy: y(at(have)), r: 3.2 }) : "",
+      r.need != null && at(r.need) != null && r.need !== have ? svgEl("circle", { class: "need", cx: x(r.need), cy: y(at(r.need)), r: 3.2 }) : ""),
+    h("div", { class: "gauge-ends" }, h("span", {}, n0), h("span", {}, n1)));
+}
+function planPage() {
+  const P = S.plan, I = P.info;
+  const out = [h("h1", {}, "How many plates do I need?"),
+    h("p", { class: "sub" }, "Before you grow the next plates: from the difference you have seen so far and how much it varies, how many plates it would take to find it reliably.")];
+  if (!I) return [...out, skel("cards", "Looking for comparisons you made…")];
+  const row = (kind, id, title, sub) => h("label", { class: "qrow pickrow" + (P.kind === kind && (kind === "own" || P.source === id) ? " on" : "") },
+    h("input", { type: "radio", name: "plansrc", checked: P.kind === kind && (kind === "own" || P.source === id), onchange: () => runPlan(kind, id) }),
+    h("div", { class: "grow" }, h("b", {}, title), h("div", { class: "faint" }, sub)));
+  const pick = h("div", { class: "card" }, h("h2", {}, h("span", { class: "stepn" }, "1"), "Start from what you have"));
+  if (I.plates.length) pick.append(h("h3", { class: "planhead" }, "Comparisons across plates", h("span", { class: "faint" }, "  plans how many plates")),
+    h("div", { class: "qlist" }, I.plates.map((c) => row("plates", c.id, c.title || "A comparison across plates",
+      `${(c.groups || []).join(" against ")} · ${(c.plates || []).join(", ")}` + (c.only ? ` · only ${c.only.layer} ${c.only.value}` : "") + ` · made ${c.made}`))));
+  else pick.append(h("div", { class: "note" }, "The best start is a comparison across two or more plates: it shows how much the difference changes from plate to plate, which is what decides the number. Make one under ",
+    h("button", { class: "btn link", onclick: () => go("across") }, "Compare across plates"), " when you have a second plate."));
+  if (I.wells.length) pick.append(h("details", { class: "planmore", open: !I.plates.length || P.kind === "wells" },
+    h("summary", {}, `Comparisons on one plate (${I.wells.length})`, h("span", { class: "faint" }, "  plans how many wells in each group, on one plate")),
+    h("div", { class: "qlist", style: { marginTop: "8px" } }, I.wells.map((c) => row("wells", c.id, c.name,
+      `${c.names.map((n, i) => `${n}: ${plural(c.counts[i], "well")}`).join(" against ")}` + (c.only ? ` · only ${c.only.layer} ${c.only.value}` : "") + (c.by ? ` · by ${c.by}` : "") + ` · made ${c.made}` + (c.example ? " · pretend movies" : ""))))));
+  pick.append(h("div", { class: "qlist", style: { marginTop: "12px" } }, row("own", null, "Type my own numbers", "A difference you expect and how much it varies, from a pilot or from a paper.")));
+  out.push(pick);
+
+  if (P.kind === "own") {
+    const O = P.own, set = (k) => (e) => { O[k] = e.target.value; };
+    out.push(h("div", { class: "card" }, h("h2", {}, h("span", { class: "stepn" }, "2"), "Your numbers"),
+      h("div", { class: "row", style: { alignItems: "flex-end", gap: "16px", flexWrap: "wrap", marginTop: "8px" } },
+        h("label", { class: "field" }, "Counting", h("select", { onchange: (e) => { O.design = e.target.value; runPlan("own"); } },
+          h("option", { value: "plates", selected: O.design === "plates" }, "plates (each plate has both groups)"),
+          h("option", { value: "wells", selected: O.design === "wells" }, "wells in each group, on one plate"))),
+        h("label", { class: "field" }, "Difference between the groups", h("input", { type: "number", step: "any", value: O.diff, style: { width: "150px" }, oninput: set("diff"), onchange: () => runPlan("own") })),
+        h("label", { class: "field" }, O.design === "plates" ? "How much that difference varies from plate to plate (SD)" : "How much wells of one group vary (SD)",
+          h("input", { type: "number", step: "any", min: "0", value: O.sd, style: { width: "150px" }, oninput: set("sd"), onchange: () => runPlan("own") })),
+        h("button", { class: "btn primary", onclick: () => runPlan("own") }, "Work it out")),
+      h("p", { class: "faint", style: { margin: "10px 0 0" } }, "Both in the same unit, for example firings per minute. SD is the standard deviation.")));
+  }
+  if (P.busy && !P.res) out.push(skel("lines", "Working it out…"));
+  const R = P.res;
+  if (R && P.kind) {
+    const plates = R.design === "plates", thing = plates ? "plate" : "well", per = plates ? "" : " in each group";
+    const show = (r) => {
+      const need = r.need, have = r.have, more = need != null && have != null ? need - have : null;
+      return h("tr", {},
+        h("td", {}, h("b", {}, r.title), r.title !== r.measure ? h("div", { class: "faint" }, r.measure) : null),
+        h("td", {}, R.kind === "own" ? h("span", { class: "muted" }, `difference ${num3(Math.abs(r.diff))}, varying by ${num3(r.sd)}`) : [
+          h("div", {}, `${R.a} ${num3(r.mean_a, r.pct)} · ${R.b} ${num3(r.mean_b, r.pct)}`),
+          h("div", { class: "muted" }, `difference ${signed(r.diff, r.pct)}` + (r.sd != null ? `, varying by ${num3(r.sd)}` + (plates ? " from plate to plate" : " between wells") : "")),
+          h("div", { class: "faint" }, `on ${plural(have, thing)}` + per)]),
+        R.kind === "own" ? null : h("td", {}, h("input", { type: "number", step: "any", min: "0", class: "aimbox", placeholder: r.diff ? String(num3(Math.abs(r.diff))) : "",
+          value: P.aims[r.measure] || "", title: "Plan for another difference than the one seen, in the same unit",
+          onchange: (e) => { const v = parseFloat(e.target.value); if (v > 0) P.aims[r.measure] = v; else delete P.aims[r.measure]; runPlan(P.kind, P.source); } })),
+        r.why ? h("td", { colspan: 2, class: "muted" }, "No answer: " + r.why + ".") : [
+          h("td", {}, h("div", { class: "need" }, h("b", {}, need == null ? `over ${I.most}` : need), " " + (need === 1 ? thing : thing + "s") + per),
+            more == null ? null : more <= 0 ? h("span", { class: "chip good" }, "what you have would usually do")
+              : h("div", { class: "faint" }, `${more} more than you have`),
+            R.kind === "own" ? null : h("div", { class: "muted", style: { marginTop: "4px" }, title: "The same count if the variation is at the upper end of what your few " + thing + "s allow (80% sure it is no larger)" },
+              "to be safe: ", h("b", {}, r.cautious == null ? `over ${I.most}` : r.cautious))),
+          h("td", {}, planCurve(r, have))]);
+    };
+    const head = () => h("tr", {}, h("th", {}, "Measure"), h("th", {}, R.kind === "own" ? "You typed" : "What you have seen"),
+      R.kind === "own" ? null : h("th", {}, "Plan for a difference of"), h("th", {}, "Needed"),
+      h("th", {}, `Chance of finding it with 2 to ${I.curve_to} ${thing}s`));
+    const main = R.rows.filter((r) => r.headline), rest = R.rows.filter((r) => !r.headline);
+    const table = (rows) => h("div", { style: { overflowX: "auto" } }, h("table", { class: "t plan" }, head(), rows.map(show)));
+    out.push(h("div", { class: "card" },
+      h("h2", {}, h("span", { class: "stepn" }, P.kind === "own" ? "3" : "2"), plates ? "Plates needed" : "Wells needed in each group",
+        R.kind === "own" ? null : h("span", { class: "faint", style: { fontWeight: 400 } }, `  ${R.title}: ${R.a} against ${R.b}`)),
+      h("p", { class: "muted" }, `\"Needed\" is the fewest ${thing}s${per} with which the test would find the difference 4 times out of 5 (80%), counting p below ${I.alpha} as found`,
+        plates ? ". Each plate carries both groups and counts once." : ". Both groups get the same number of wells.",
+        R.kind === "own" ? "" : " Leave the box empty to plan for the difference you saw, or type the smallest difference you would still care about.",
+        R.kind === "own" ? " In the small graph the dashed line is 80% and the dot is the number needed."
+          : " In the small graphs the dashed line is 80%, the open dot is where you are now and the filled dot is the number needed."),
+      R.notes.map((n) => h("div", { class: "note warn" }, n)),
+      R.rows.length ? table(main.length ? main : rest) : h("div", { class: "note" }, "This comparison has no numbers to plan from."),
+      main.length && rest.length ? h("details", { style: { marginTop: "10px" } }, h("summary", {}, `All the other measures (${rest.length})`), table(rest)) : null,
+      h("div", { class: "subhead" }, h("h3", {}, "Read this before you order cells")),
+      h("ul", { class: "plain planread" },
+        R.kind === "own" ? h("li", {}, h("b", {}, "A first difference is probably too big. "), "A difference from a pilot or a paper is, on average, larger than the true one, because the small studies that get noticed are the ones where it came out large. Try a smaller difference too.")
+          : h("li", {}, h("b", {}, "The difference you saw is probably too big. "), "A difference that shows up on a few " + thing + "s is, on average, larger than the true one. \"To be safe\" allows for more variation, not for a smaller difference: for that, type a smaller difference in the box."),
+        plates ? h("li", {}, h("b", {}, "Plates only count if they are separate. "), "Plates seeded from one batch of cells on one day share whatever was particular about that batch. Plan separate batches.")
+               : h("li", {}, h("b", {}, "More wells do not replace more plates. "), "Wells on one plate share the same cells and the same day. More of them make this plate's answer firmer; they do not show that it repeats."),
+        h("li", {}, h("b", {}, "Pick your measure first. "), "Each row is planned alone. If you test several measures and keep the one that works, chance gets several tries. Decide which one matters before you film."),
+        h("li", {}, h("b", {}, "It is a guide. "), "The arithmetic assumes the numbers scatter like a bell curve around each group's average, and it knows only the " + thing + "s you gave it."))));
+  }
   return out;
 }
 
@@ -2276,6 +2473,9 @@ function helpPage() {
     qa("I filmed the same wells twice", "\"Before and after\" compares each well with itself: film, treat, film again into a second folder, and analyze both. Keep a few untreated wells on the plate, because time alone also changes a culture."),
     qa("How do I get graphs onto slides, or into a paper?", "Every comparison has a button called \"Slides and figures\". Tick the graphs, choose one to three per slide, and the program saves them at slide size (16:9) with large text, plus a PowerPoint file with one slide per picture if you want one. For a paper or a poster, tick the PDF and SVG box: those stay sharp at any size and their text can still be changed in a drawing program."),
     qa("One well went wrong. How do I leave it out?", "On \"Compare my groups\", click \"Leave out\" under your groups, say why (out of focus, no cells, a bubble), and click the well. It stays on the plate map, crossed out, and every comparison from then on skips it and writes down the reason. Decide this from how the well looks, not from its numbers."),
+    qa("A well is marked with a ! and set against \"the other wells\"", "The program compares every recording with the rest of its own plate and points at the ones that stand out: cells that barely stand out from their surroundings (hazy or out of focus), far fewer cells, much smaller flashes, or a burst right at the start of a fading movie. It is a hint to look at that well, not a verdict, and the marks have not been checked on many real plates yet. It needs at least six recordings on the plate. Nothing is left out by itself: on \"Compare my groups\" each hint has a \"Leave out\" button, and you decide."),
+    qa("What do I write in the methods section of my paper?", "Press \"Methods text\" on the whole-plate view or next to a comparison. The program writes out what it did to your movies with the settings it really used (how cells were found, how firing was read, how togetherness and bursts were measured, which wells were left out and why, which test compared the groups), with the papers to cite. It also lists what only you know: the cells, the sensor, the microscope. Read it against what you did before you use it."),
+    qa("How many plates do I need?", "\"How many plates?\" starts from a comparison you already made and works out how many plates it would take to find that difference 4 times out of 5. It is a guide for planning, and it tends to be optimistic: a difference seen on a few plates is usually bigger than the true one. Type the smallest difference you would still care about to plan for that."),
     qa("How many seconds should I leave out at the start?", "Analyze the movies once as they are. Then, on \"Analyze my movies\" under \"More options\", press \"Suggest a number\": the program looks at when the cells fired and proposes one. Look at a few traces before you accept it."),
     qa("I filmed the same wells on several days", "\"Before and after\" takes more than two folders: press \"Add a later time point\" for each day and give each a short name. The graphs follow every well through all the days; the test compares the first day with the last."),
     qa("My cells are not found well", "Go to Cell settings, make your own setting from the nearest one, and use \"Show me the cells\" to try sizes until the outlines fit."),
