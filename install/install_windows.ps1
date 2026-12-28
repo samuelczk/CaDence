@@ -183,7 +183,14 @@ Build-Env 'suite2p' '3.11' @() @('suite2p[gui]==1.0.0.1', 'cellpose==4.1.1', 'to
 Build-Env 'cascade' '3.10' @('numpy=1.26.4', 'h5py=3.16.0', 'ruamel.yaml', 'matplotlib-base') `
     @('tensorflow==2.15.1', 'scipy==1.15.3')
 Build-Env 'analysis' '3.10' @('numpy=2.2.5', 'pandas=2.3.3', 'matplotlib=3.10.9', 'openpyxl=3.1.5',
-    'jinja2=3.1.6', 'ruamel.yaml') @('scipy==1.15.3')
+    'jinja2=3.1.6', 'ruamel.yaml') @('scipy==1.15.3', 'python-pptx==1.0.2')
+# python-pptx (writes PowerPoint files) was added in version 0.2: an analysis environment
+# built by an older installer does not have it yet.
+& (EnvPy 'analysis') -c 'import pptx' 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    & (EnvPy 'analysis') -m pip install -q --no-input 'python-pptx==1.0.2' | Out-Host
+    if ($LASTEXITCODE -ne 0) { Die 'Could not add the PowerPoint writer to the analysis environment. Check the internet connection and run this again.' }
+}
 Build-Env 'gui' '3.11' @() @('streamlit==1.63.0', 'pandas==3.0.5', 'openpyxl==3.1.5', 'numpy==2.4.6',
     'scipy==1.17.1', 'tifffile==2026.3.3')
 

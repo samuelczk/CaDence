@@ -45,7 +45,28 @@ context lives in the parent project's `CLAUDE.md`, not here.
   files as `gui/app.py`, so the two interoperate. `tools/viewer_data.py` rebuilds traces and
   firing times for the cell viewer with `pipeline_fixes` and self-checks against the
   workbook. `movie.py` (small playable copy of a movie, `plane0/viewer_movie.bin`), `plate_report.py`
-  (one-page HTML report in RESULTS), `queue_runner.py` (waiting list). The first-open setup
+  (one-page HTML report in RESULTS), `queue_runner.py` (waiting list). **2026-12-28
+  (branch `app-clumping-platemap`, not merged):** plate map with several labels + plate
+  details + "compare one label within one group of another" (`RESULTS/comparisons/<what>/`),
+  the clumping number everywhere (`tools/clumping.py`, the lab's measure with identical
+  settings and results; repo-native, NOT byte-identical: keep its `SETTINGS` in step with
+  the lab copy and raise `VERSION` when they change), and a "Check before filming" page
+  with no built-in pass mark. **Later the same day (same branch, uncommitted when written):**
+  `tools/trim_start.py` + `analyze_folder.py --skip-start N` (cells found on the whole movie,
+  stages 2-3 on a copy with the first N s cut, in `<folder>/<folder> (first N s left out)/`;
+  whole-movie results untouched), `tools/paired_compare.py` (same groups across plates, one
+  value per plate; and the same wells before/after; it imports compare_plate's `pool_well`
+  so the per-well numbers are the same), `tools/figures.py` (graphs as data; slide pictures
+  1920x1080; rebuilds a plate comparison's graphs from its Key Numbers sheet). All three are
+  repo-native; the lab's own `tools/trim_start_rerun.py` is a different script. Screens:
+  "Compare across plates", "Before and after", "Slide pictures".
+  **Version 0.2.0 (same branch):** a well can be left out with a reason (`excluded` in the
+  plate map file; filtered in `engine.compare/across/series`, never in compare_plate.py),
+  `engine.suggest_skip` proposes the seconds to leave out, "Before and after" takes 2 to 8
+  time points (`engine.series`; test = first against last), and `figures.py` also writes
+  PDF/SVG and a PowerPoint file. That last one added **python-pptx==1.0.2 to the analysis
+  env**: pinned in both installers (which also top up an env built earlier) and in
+  `self_test.py`; the app pip-installs it on demand into an older install. The first-open setup
   was run for real on 2026-12-27 (self-test passed). `tests/test_app.py` (gui env).
   **Windows:** `app/windows/Launcher.cs` (C# 5, plain ASCII, .NET Framework 4.5 = nothing to
   install) runs `install/install_windows.ps1` hidden with `CNP_APP=1` behind a progress bar
