@@ -113,6 +113,9 @@ def test_check_is_understood():
     log = "# STAGE 1\n[1/4] B02  (x)\n[3/4] C02  (x)\n"
     frac, txt = h["run_progress"](log)
     assert abs(frac - 0.4) < 1e-9 and "C02 (3 of 4)" in txt
+    # stage 1 restarted after a freeze: "[1/2]" must not move the bar back
+    frac2, txt2 = h["run_progress"]("[1/3] B02  (x)\n[2/3] B03  (x)\n[1/2] B03  (x)\n")
+    assert abs(frac2 - 0.8 / 3) < 1e-9 and "B03 (2 of 3)" in txt2, (frac2, txt2)
     assert h["run_progress"](log + "# STAGES 2-3 [2/4] B03\n")[0] > 0.8 and h["run_progress"]("") is None
     print("PASS test_check_is_understood")
 

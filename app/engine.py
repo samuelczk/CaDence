@@ -603,6 +603,17 @@ def movie_steps(log: str, alive: bool) -> list[dict]:
     return list(rows.values())
 
 
+def stage1_place(heads) -> tuple[int, int, str]:
+    """(place, total, id) of the movie stage 1 is on, from its "[i/N] id" headings.
+
+    After a freeze stage 1 starts again and numbers only the movies still to do
+    ("[1/2]" where it said "[2/3]"). The movies no longer listed are done, so the place is
+    counted against the largest total seen. Without a restart this is the heading itself."""
+    i, n, rid = heads[-1]
+    total = max(int(x) for _i, x, _rid in heads)
+    return total - int(n) + int(i), total, rid
+
+
 def run_progress(log: str) -> tuple[float, str]:
     s2 = S23_HEAD.findall(log)
     if s2:
@@ -610,8 +621,8 @@ def run_progress(log: str) -> tuple[float, str]:
         return 0.8 + 0.2 * (int(i) - 1) / int(n), f"Measuring activity: {rid} ({i} of {n})"
     s1 = S1_HEAD.findall(log)
     if s1:
-        i, n, rid = s1[-1]
-        return 0.8 * (int(i) - 1) / int(n), f"Finding the cells: {rid} ({i} of {n})"
+        i, n, rid = stage1_place(s1)
+        return 0.8 * (i - 1) / n, f"Finding the cells: {rid} ({i} of {n})"
     return 0.0, "Getting ready"
 
 

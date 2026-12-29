@@ -1016,8 +1016,13 @@ def run_progress(log: str) -> tuple[float, str] | None:
         return 0.8 + 0.2 * (int(i) - 1) / int(n), f"Step 2 of 2: measuring activity · {rid} ({i} of {n})"
     s1 = re.findall(r"^\[(\d+)/(\d+)\] (\S+)", log, re.M)
     if s1:
-        i, n, rid = s1[-1]
-        return 0.8 * (int(i) - 1) / int(n), f"Step 1 of 2: finding the cells · {rid} ({i} of {n})"
+        # After a freeze stage 1 starts again and numbers only the movies still to do
+        # ("[1/2]" where it said "[2/3]"); the ones no longer listed are done, so count
+        # against the largest total seen (same rule as the app's engine.stage1_place).
+        last_i, last_n, rid = s1[-1]
+        n = max(int(x) for _i, x, _r in s1)
+        i = n - int(last_n) + int(last_i)
+        return 0.8 * (i - 1) / n, f"Step 1 of 2: finding the cells · {rid} ({i} of {n})"
     return None
 
 

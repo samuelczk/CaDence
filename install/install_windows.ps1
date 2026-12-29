@@ -223,11 +223,22 @@ foreach ($m in $Models) {
     }
     Write-Host "  downloading model $m..."
     $py = "import os, sys, warnings; warnings.filterwarnings('ignore'); os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'; sys.path.insert(0, '.'); from cascade2p import cascade; cascade.download_model('$m', verbose=0)"
-    Push-Location $CascadeDir
-    & (EnvPy 'cascade') -c $py | Out-Host
-    Pop-Location
-    if (-not (Get-ChildItem -Path $mdir -Filter '*.h5' -ErrorAction SilentlyContinue)) {
-        Die "Could not download the CASCADE model $m (the server drive.switch.ch may be blocked on this network - ask IT)."
+    # Up to 5 tries with a growing pause: the model server answers "too busy" now and
+    # then (it did on 2026-12-29), and one more try gets through.
+    $got = $false
+    for ($try = 1; ($try -le 5) -and (-not $got); $try++) {
+        Push-Location $CascadeDir
+        & (EnvPy 'cascade') -c $py | Out-Host
+        Pop-Location
+        $got = [bool](Get-ChildItem -Path $mdir -Filter '*.h5' -ErrorAction SilentlyContinue)
+        if ((-not $got) -and ($try -lt 5)) {
+            $wait = $try * 20
+            Write-Host "  the model $m did not come through (try $try of 5). Waiting $wait s, then trying again..."
+            Start-Sleep -Seconds $wait
+        }
+    }
+    if (-not $got) {
+        Die "Could not download the CASCADE model $m after 5 tries (the server drive.switch.ch may be busy, or blocked on this network - ask IT). Run the installer again later; it continues from here."
     }
     Ok "model $m downloaded"
 }
