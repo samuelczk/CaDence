@@ -371,6 +371,7 @@ def move_aside(folder: Path, stamp: str):
 # The watcher (first copy of this script) and the worker (second copy, which does the
 # work) talk through these environment variables and one small status file.
 ENV_WORKER = "BATCH_SUITE2P_WORKER"        # "1" in the worker
+ENV_WATCHER = "BATCH_SUITE2P_WATCHER"      # the watcher's process number
 ENV_STATUS = "BATCH_SUITE2P_STATUS"        # path of the status file the worker writes
 ENV_FINISHED = "BATCH_SUITE2P_FINISHED"    # JSON list: finished before a restart
 ENV_GIVEN_UP = "BATCH_SUITE2P_GIVEN_UP"    # JSON list: froze too often, leave out
@@ -410,14 +411,36 @@ def env_list(name):
 def exit_if_watcher_gone():
     """Worker: stop when the watcher is gone, however it went (Stop button, kill, crash).
 
-    The watcher holds the other end of the worker's standard input and never writes to
-    it, so a read returns only when that end closes, i.e. when the watcher has exited."""
+    A background thread waits for the watcher's process to end. It must NOT wait on the
+    worker's standard input instead: on Windows a thread blocked reading that pipe stops
+    Suite2p from loading at all (seen on GitHub's Windows machine, 2026-12-29)."""
+    try:
+        watcher = int(os.environ.get(ENV_WATCHER) or 0)
+    except ValueError:
+        watcher = 0
+    if not watcher:
+        return
+
     def wait():
         try:
-            while os.read(0, 4096):
-                pass
-        except OSError:
-            pass
+            if os.name == "nt":
+                import ctypes
+                from ctypes import wintypes
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.OpenProcess.restype = wintypes.HANDLE
+                k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+                k32.WaitForSingleObject.restype = wintypes.DWORD
+                k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+                handle = k32.OpenProcess(0x00100000, False, watcher)       # SYNCHRONIZE
+                if not handle:
+                    return                       # cannot tell: carry on working
+                if k32.WaitForSingleObject(handle, 0xFFFFFFFF) != 0:       # 0 = it ended
+                    return
+            else:
+                while os.getppid() == watcher:   # a dead parent hands the worker on
+                    time.sleep(2)
+        except Exception:
+            return
         os._exit(3)
     threading.Thread(target=wait, daemon=True).start()
 
@@ -555,9 +578,10 @@ def supervise(cmd, freeze_s, retries, poll_s=None, say=say_now):
                 status.unlink()
             env = dict(os.environ)
             env.update({ENV_WORKER: "1", ENV_STATUS: str(status), "PYTHONUNBUFFERED": "1",
+                        ENV_WATCHER: str(os.getpid()),
                         ENV_FINISHED: json.dumps(finished), ENV_GIVEN_UP: json.dumps(given_up)})
             try:
-                proc = subprocess.Popen([str(c) for c in cmd], env=env, stdin=subprocess.PIPE)
+                proc = subprocess.Popen([str(c) for c in cmd], env=env)
             except OSError as e:
                 if not restarts:
                     raise                            # nothing has run yet: caller decides
@@ -569,11 +593,6 @@ def supervise(cmd, freeze_s, retries, poll_s=None, say=say_now):
             except BaseException:
                 stop_process(proc)
                 raise
-            finally:
-                try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
             st = read_status(status)
             finished += [r for r in st.get("ok", []) if r not in finished]
             if not frozen:

@@ -138,17 +138,36 @@ def test_exit_code_passes_through():
 
 
 def test_worker_stops_when_watcher_is_gone():
-    code = ("import sys, time; sys.path.insert(0, %r); import batch_suite2p as bs; "
-            "bs.exit_if_watcher_gone(); print('up', flush=True); time.sleep(120)" % BS_DIR)
-    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE)
+    # test -> "watcher" -> "worker". Kill the watcher; the worker must end by itself.
+    # The worker holds this test's output pipe open, so the pipe closes when it is gone.
+    worker = ("import sys, time; sys.path.insert(0, %r); import batch_suite2p as bs; "
+              "bs.exit_if_watcher_gone(); print('up', flush=True); time.sleep(120)" % BS_DIR)
+    watcher = ("import os, subprocess, sys, time; "
+               "env = dict(os.environ, BATCH_SUITE2P_WATCHER=str(os.getpid())); "
+               "subprocess.Popen([sys.executable, '-c', %r], env=env); time.sleep(120)" % worker)
+    p = subprocess.Popen([sys.executable, "-c", watcher], stdout=subprocess.PIPE)
     assert p.stdout.readline().strip() == b"up"
     t0 = time.time()
-    p.stdin.close()                       # what the worker sees when the watcher dies
-    assert p.wait(timeout=20) == 3
-    assert time.time() - t0 < 10
+    p.kill()
+    p.wait(timeout=20)
+    p.stdout.read()                       # returns once the worker has exited too
+    assert time.time() - t0 < 20, time.time() - t0
     p.stdout.close()
     print("ok  the worker exits by itself when the watcher is gone")
+
+
+def test_worker_input_is_left_alone():
+    # The worker must get the same standard input as before (not a pipe from the
+    # watcher): a thread reading such a pipe stops Suite2p from loading on Windows.
+    with tempfile.TemporaryDirectory() as d:
+        note = Path(d) / "stdin.txt"
+        code = ("import os, sys; open(%r, 'w').write(str(os.fstat(0).st_ino) if os.name != 'nt' "
+                "else 'nt')" % str(note))
+        mine = str(os.fstat(0).st_ino) if os.name != "nt" else "nt"
+        assert bs.supervise([sys.executable, "-c", code], freeze_s=5, retries=1,
+                            poll_s=0.25, say=lambda s: None) == 0
+        assert note.read_text() == mine, (note.read_text(), mine)
+    print("ok  the worker keeps the standard input it always had")
 
 
 def test_finished_recording_is_never_cleared():
@@ -206,6 +225,7 @@ if __name__ == "__main__":
     test_finished_recording_is_never_cleared()
     test_exit_code_passes_through()
     test_worker_stops_when_watcher_is_gone()
+    test_worker_input_is_left_alone()
     test_working_quietly_is_not_stopped()
     test_slow_disk_is_not_stopped()
     test_freeze_once_is_restarted()
