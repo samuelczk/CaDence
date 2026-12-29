@@ -97,6 +97,13 @@ context lives in the parent project's `CLAUDE.md`, not here.
   CASCADE output to `_stale_pre_cell_rule/`. analyze_folder runs it per recording after
   stage 1 and redoes stages 2–3 when `cell_rule.json` is newer than the workbook. The
   Suite2p-output GUI modes do NOT apply it (they take the user's `iscell.npy` as given).
+- **Freeze watcher** (2026-12-29, in the shared `tools/batch_suite2p.py`): stage 1 does its
+  work in a second copy of itself and restarts a recording that shows no processor use and
+  no change to `data.bin` for 15 minutes (`--freeze-minutes`, 0 = off; `--freeze-retries`
+  2). A recording that keeps freezing is a `FAILED  froze repeatedly` row in stage 1's
+  SUMMARY, which the app already reads. After a restart the `[i/N]` headings count the
+  remaining movies, so the app's progress bar can step back once. `tests/test_stage1_freeze.py`
+  (same file in the lab repo). Never seen on a real frozen plate yet.
 - **Dark final frames**: batch_suite2p drops ≤5 trailing frames after an abrupt drop
   (`find_dark_tail`), via a trimmed scratch copy; record in `plane0/frame_trim.json`.
 - **Detection profiles** (`tools/detection_profiles.py`): built-in JSON in

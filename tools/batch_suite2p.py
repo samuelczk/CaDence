@@ -52,12 +52,30 @@ folder aside to suite2p_previous_<time>/ (nothing is deleted). Suite2p must star
 from an empty folder: run into an old one, it finds reg_outputs.npy, decides the
 movie is "already registered" and skips motion correction, so the redo is not a
 fresh run (seen on B05: 336 cells / STTC 0.20 in place vs 337 / 0.28 fresh).
+
+Freezes: now and then the reader hangs for good while it opens the next part of a
+split recording (2516 G11 and DEAF1 E10, Dec 2026: 0% CPU, data.bin stops growing
+exactly where part 1 ends; the same file goes through on a second try). So the work
+runs in a second copy of this script (the "worker") and the first copy only watches
+it. When the worker has used no processor time AND its data.bin has not changed for
+--freeze-minutes (default 15), the watcher stops it, deletes the half-written
+data.bin, moves the rest of that recording's half-made suite2p/ folder aside to
+suite2p_frozen_<time>/, and starts the worker again: it redoes that recording and
+carries on with the ones after it. A recording that freezes more than
+--freeze-retries times (default 2) is left out and reported as FROZEN, and the
+others still run. --freeze-minutes 0 turns the watcher off (everything then runs in
+one process, as before). The watcher changes nothing about how a recording is
+processed; a slow but working run is never stopped, because it uses processor time.
 """
 import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import threading
 import time
 import traceback
 from datetime import datetime
@@ -349,6 +367,280 @@ def move_aside(folder: Path, stamp: str):
     return None
 
 
+# ── Freeze watcher ──────────────────────────────────────────────────────────
+# The watcher (first copy of this script) and the worker (second copy, which does the
+# work) talk through these environment variables and one small status file.
+ENV_WORKER = "BATCH_SUITE2P_WORKER"        # "1" in the worker
+ENV_WATCHER = "BATCH_SUITE2P_WATCHER"      # the watcher's process number
+ENV_STATUS = "BATCH_SUITE2P_STATUS"        # path of the status file the worker writes
+ENV_FINISHED = "BATCH_SUITE2P_FINISHED"    # JSON list: finished before a restart
+ENV_GIVEN_UP = "BATCH_SUITE2P_GIVEN_UP"    # JSON list: froze too often, leave out
+CPU_FLOOR = 0.005     # under 0.5% of one processor core counts as "not working"
+
+
+def tell(**fields):
+    """Worker: record what it is doing now, for the watcher. A no-op without a watcher."""
+    path = os.environ.get(ENV_STATUS)
+    if not path:
+        return
+    try:
+        tmp = path + ".part"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(fields, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass                                   # the watcher then just sees no change
+
+
+def read_status(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def env_list(name):
+    try:
+        v = json.loads(os.environ.get(name) or "[]")
+        return [str(x) for x in v] if isinstance(v, list) else []
+    except ValueError:
+        return []
+
+
+def exit_if_watcher_gone():
+    """Worker: stop when the watcher is gone, however it went (Stop button, kill, crash).
+
+    A background thread waits for the watcher's process to end. It must NOT wait on the
+    worker's standard input instead: on Windows a thread blocked reading that pipe stops
+    Suite2p from loading at all (seen on GitHub's Windows machine, 2026-12-29)."""
+    try:
+        watcher = int(os.environ.get(ENV_WATCHER) or 0)
+    except ValueError:
+        watcher = 0
+    if not watcher:
+        return
+
+    def wait():
+        try:
+            if os.name == "nt":
+                import ctypes
+                from ctypes import wintypes
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.OpenProcess.restype = wintypes.HANDLE
+                k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+                k32.WaitForSingleObject.restype = wintypes.DWORD
+                k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+                handle = k32.OpenProcess(0x00100000, False, watcher)       # SYNCHRONIZE
+                if not handle:
+                    return                       # cannot tell: carry on working
+                if k32.WaitForSingleObject(handle, 0xFFFFFFFF) != 0:       # 0 = it ended
+                    return
+            else:
+                while os.getppid() == watcher:   # a dead parent hands the worker on
+                    time.sleep(2)
+        except Exception:
+            return
+        os._exit(3)
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def parse_ps_time(text):
+    """Seconds from `ps -o time=`: '0:12.34' (macOS) or '[1-]00:00:12' (Linux)."""
+    text = text.strip()
+    if not text:
+        return None
+    days, _, rest = text.rpartition("-")
+    secs = 0.0
+    for part in rest.split(":"):
+        secs = secs * 60 + float(part)
+    return secs + 86400 * int(days or 0)
+
+
+def cpu_seconds(pid):
+    """Processor time a running process has used so far; None when it cannot be read."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.GetProcessTimes.restype = wintypes.BOOL
+            k32.GetProcessTimes.argtypes = ([wintypes.HANDLE]
+                                            + [ctypes.POINTER(wintypes.FILETIME)] * 4)
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = k32.OpenProcess(0x1000, False, int(pid))   # query limited information
+            if not handle:
+                return None
+            try:
+                made, ended, kernel, user = (wintypes.FILETIME() for _ in range(4))
+                if not k32.GetProcessTimes(handle, ctypes.byref(made), ctypes.byref(ended),
+                                           ctypes.byref(kernel), ctypes.byref(user)):
+                    return None
+                return sum((t.dwHighDateTime << 32) | t.dwLowDateTime
+                           for t in (kernel, user)) / 1e7
+            finally:
+                k32.CloseHandle(handle)
+        r = subprocess.run(["ps", "-o", "time=", "-p", str(int(pid))],
+                           capture_output=True, text=True, timeout=20)
+        return parse_ps_time(r.stdout)
+    except Exception:
+        return None
+
+
+def clear_frozen(out, scratch, stamp):
+    """After a freeze, put one recording's half-made output out of the way, so the next
+    try starts from an empty folder. Deletes only the half-written data.bin (scratch that
+    the next try rewrites); the rest is moved aside. Never touches a finished recording
+    (one that has plane0/F.npy). Returns a line per thing it did."""
+    did = []
+    for base in dict.fromkeys([Path(scratch), Path(out)]):   # one folder without --fast-disk
+        s2p = base / "suite2p"
+        try:
+            if not s2p.is_dir() or (s2p / "plane0" / "F.npy").is_file():
+                continue
+            binf = s2p / "plane0" / "data.bin"
+            if binf.is_file():
+                size = binf.stat().st_size
+                binf.unlink()
+                did.append(f"deleted the half-written data.bin ({size / 1e9:.2f} GB)")
+            dest = s2p.with_name(f"suite2p_frozen_{stamp}")
+            s2p.rename(dest)
+            did.append(f"moved the half-made {s2p.name}/ to {dest.name}/")
+        except OSError as e:
+            did.append(f"could not clear {s2p}: {e}")
+    return did
+
+
+def stop_process(proc):
+    """Ask a process to stop, then insist. True when it is gone."""
+    for ask, wait in ((proc.terminate, 20), (proc.kill, 60)):
+        if proc.poll() is not None:
+            return True
+        try:
+            ask()
+            proc.wait(timeout=wait)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return proc.poll() is not None
+
+
+def watch(proc, status, freeze_s, poll_s):
+    """Wait for the worker. True = it froze (no processor time used and nothing written
+    for freeze_s); False = it ended by itself. An unreadable processor time counts as
+    "working", so the worker is only ever stopped on positive evidence."""
+    def written():
+        st = read_status(status)
+        sig = [st.get("rid")]
+        if st.get("scratch"):
+            try:
+                b = os.stat(os.path.join(st["scratch"], "suite2p", "plane0", "data.bin"))
+                sig += [b.st_size, b.st_mtime_ns]
+            except OSError:
+                pass
+        return sig
+
+    last_cpu, last_sig = cpu_seconds(proc.pid), written()
+    quiet, before = 0.0, time.monotonic()
+    while True:
+        try:
+            proc.wait(timeout=poll_s)
+            return False
+        except subprocess.TimeoutExpired:
+            pass
+        now = time.monotonic()
+        step = min(now - before, 2 * poll_s)       # a computer that slept adds one step
+        before = now
+        cpu, sig = cpu_seconds(proc.pid), written()
+        working = cpu is None or last_cpu is None or cpu - last_cpu >= CPU_FLOOR * step
+        quiet = 0.0 if (working or sig != last_sig) else quiet + step
+        last_cpu, last_sig = cpu, sig
+        if quiet >= freeze_s:
+            return True
+
+
+def say_now(text):
+    print(text, flush=True)          # at once, also when the output goes to a log file
+
+
+def supervise(cmd, freeze_s, retries, poll_s=None, say=say_now):
+    """Run the worker `cmd`, restarting it when it freezes. Returns its exit code (1 when
+    a recording was given up on). Raises OSError only if the worker cannot be started at
+    all, before anything has run."""
+    poll_s = poll_s or max(0.2, min(30.0, freeze_s / 6))
+    folder = Path(tempfile.mkdtemp(prefix="batch_suite2p_"))
+    status = folder / "status.json"
+    finished, given_up, tries, restarts, idle_freezes = [], [], {}, 0, 0
+    try:
+        while True:
+            if status.exists():
+                status.unlink()
+            env = dict(os.environ)
+            env.update({ENV_WORKER: "1", ENV_STATUS: str(status), "PYTHONUNBUFFERED": "1",
+                        ENV_WATCHER: str(os.getpid()),
+                        ENV_FINISHED: json.dumps(finished), ENV_GIVEN_UP: json.dumps(given_up)})
+            try:
+                proc = subprocess.Popen([str(c) for c in cmd], env=env)
+            except OSError as e:
+                if not restarts:
+                    raise                            # nothing has run yet: caller decides
+                say(f"!! Could not start again after the freeze ({e}); stage 1 ends here.")
+                return 1
+            try:
+                frozen = watch(proc, status, freeze_s, poll_s)
+                gone = stop_process(proc) if frozen else True
+            except BaseException:
+                stop_process(proc)
+                raise
+            st = read_status(status)
+            finished += [r for r in st.get("ok", []) if r not in finished]
+            if not frozen:
+                code = proc.returncode
+                break
+            rid = st.get("rid")
+            say("\n" + "!" * 72)
+            say(f"!! FROZEN: {rid or 'while reading the files'} - no processor use and nothing "
+                f"written for {freeze_s / 60:g} min. Stopping it.")
+            if not gone:
+                say("!! It would not stop. Not starting a second one on top of it; stage 1 "
+                    "ends here.")
+                say("!" * 72)
+                return 1
+            if rid:
+                tries[rid] = tries.get(rid, 0) + 1
+                for line in clear_frozen(st.get("out", ""), st.get("scratch", ""),
+                                         datetime.now().strftime("%Y%m%d-%H%M%S")):
+                    say(f"!! {rid}: {line}")
+                if tries[rid] > retries:
+                    given_up.append(rid)
+                    say(f"!! {rid} froze {tries[rid]} times - leaving it out and going on "
+                        f"with the others.")
+                else:
+                    say(f"!! Starting {rid} again (try {tries[rid] + 1} of {retries + 1}).")
+            else:
+                idle_freezes += 1
+                if idle_freezes > retries:
+                    say(f"!! Froze {idle_freezes} times before any recording started; "
+                        f"stage 1 ends here.")
+                    say("!" * 72)
+                    return 1
+                say("!! Starting again.")
+            say("!" * 72 + "\n")
+            restarts += 1
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if restarts:
+        say(f"\nStage 1 was restarted {restarts} time(s) after a freeze"
+            + (f": {', '.join(tries)}." if tries else "."))
+        if finished:
+            say(f"Finished across all tries: {len(finished)} recording(s).")
+    if given_up:
+        say(f"FROZEN and left out: {', '.join(given_up)}. Run the folder again to retry.")
+        code = code or 1
+    return code
+
+
 def build_settings(suite2p, fps, tau, diameter, device, delete_bin,
                    cellprob=0.0, flow=0.4, img="meanImg"):
     s = suite2p.default_settings()
@@ -415,11 +707,32 @@ def main():
                          "recordings live on a USB/flash/network drive -- registration "
                          "and detection hammer data.bin, and slow media dominates the "
                          "runtime. Needs ~700 MB free per concurrent recording.")
+    ap.add_argument("--freeze-minutes", type=float, default=15.0,
+                    help="Restart a recording that shows no sign of life for this many "
+                         "minutes: no processor use and data.bin not growing (default "
+                         "15). 0 turns the freeze watcher off.")
+    ap.add_argument("--freeze-retries", type=int, default=2,
+                    help="How many times one recording is started again after a freeze "
+                         "before it is left out as FROZEN (default 2).")
     args = ap.parse_args()
 
     parent = Path(args.parent).expanduser().resolve()
     if not parent.is_dir():
         sys.exit(f"Not a folder: {parent}")
+
+    # The real work runs in a second copy of this script; this copy only watches it and
+    # restarts it after a freeze (see "Freezes" in the module docstring).
+    worker = os.environ.get(ENV_WORKER) == "1"
+    if worker:
+        exit_if_watcher_gone()
+    elif not args.dry_run and args.freeze_minutes > 0:
+        try:
+            sys.exit(supervise([sys.executable, Path(__file__).resolve(), *sys.argv[1:]],
+                               args.freeze_minutes * 60, max(0, args.freeze_retries)))
+        except OSError as e:                         # could not start a worker at all
+            print(f"(freeze watcher unavailable: {e} - running without it)", flush=True)
+    finished_before = env_list(ENV_FINISHED) if worker else []
+    given_up = env_list(ENV_GIVEN_UP) if worker else []
 
     # "._name.tif" files are macOS metadata sidecars written on exFAT/FAT drives, not movies.
     tifs = sorted(p for p in parent.iterdir()
@@ -512,11 +825,17 @@ def main():
         sys.exit("\nSome recordings have no readable frame rate. Pass --fps.")
 
     todo = [p for p in plan if args.force or not p[3]]
+    if finished_before or given_up:
+        # Restarted after a freeze: do not repeat what this run already finished (it
+        # matters with --force), and leave out what froze too often.
+        todo = [p for p in todo if p[1] not in finished_before and p[1] not in given_up]
+        if given_up:
+            print(f"\nLeft out after freezing repeatedly: {', '.join(given_up)}")
     print(f"\n{len(todo)} to process, {len(plan) - len(todo)} already done.")
     if args.dry_run:
         print("--dry-run: stopping here.")
         return
-    if not todo:
+    if not todo and not given_up:
         print("Nothing to do.")
         return
 
@@ -529,11 +848,15 @@ def main():
           f" | flow={args.flow_threshold} | img={args.img}\n")
 
     results = []
+    ok_now = []
     for i, (parts, rid, out, _done, fps, src, n, diam, um_px, redo, trim, trim_info) in enumerate(todo, 1):
         print("=" * 72)
         print(f"[{i}/{len(todo)}] {rid}  ({n} frames @ {fps:.3f} Hz from {src})")
         print("=" * 72, flush=True)
         t0 = time.time()
+        tell(rid=rid, out=str(out), ok=ok_now,
+             scratch=str(Path(args.fast_disk).expanduser().resolve() / rid
+                         if args.fast_disk else out))
         trimmed_copy = None
         try:
             if redo or args.force:
@@ -606,12 +929,18 @@ def main():
             print(f"\n-> {rid}: {n_cells}/{iscell.shape[0]} cells in {secs:.0f}s{note}",
                   flush=True)
             results.append((rid, "ok", f"{n_cells} cells", secs, note.strip()))
+            ok_now.append(rid)
         except Exception as e:
             traceback.print_exc()
             results.append((rid, "FAILED", str(e)[:80], time.time() - t0, ""))
         finally:
             if trimmed_copy is not None and trimmed_copy.exists():
                 trimmed_copy.unlink()                    # a regenerable copy of raw data
+            tell(rid=None, ok=ok_now)
+
+    # Recordings left out after freezing repeatedly count as failed, in the same row
+    # format, so everything that reads this summary sees them.
+    results += [(rid, "FAILED", "froze repeatedly", 0.0, "") for rid in given_up]
 
     print("\n" + "=" * 72)
     print("SUMMARY")

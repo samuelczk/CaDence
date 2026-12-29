@@ -15,6 +15,7 @@ on:
       - "settings/**"
       - "pipeline/**"
       - "app/**"
+      - "tests/**"
       - ".github/workflows/install-test.yml"
 
 jobs:
@@ -37,6 +38,11 @@ jobs:
           $log = Get-Content C:\CaDence\install_log.txt -Raw
           if ($log -notmatch "SELF-TEST PASSED") { Write-Output $log; throw "installer or self-test did not pass" }
           if (-not (Test-Path "$env:USERPROFILE\Desktop\CaDence.lnk")) { throw "no Desktop shortcut" }
+      - name: Stage 1 restarts a frozen movie (pretend freezes; the only run of this on Windows)
+        shell: pwsh
+        run: |
+          & C:\CaDence\conda\envs\suite2p\python.exe tests\test_stage1_freeze.py
+          if ($LASTEXITCODE -ne 0) { throw "the freeze watcher tests failed" }
       - name: Upload the install log
         if: always()
         uses: actions/upload-artifact@v4
@@ -181,6 +187,8 @@ jobs:
             ~/CaDence/conda/envs/analysis/bin/python ~/CaDence/code/install/self_test.py \
             2>&1 | tee -a ~/CaDence/install_log.txt
           exit ${PIPESTATUS[0]}
+      - name: Stage 1 restarts a frozen movie (pretend freezes)
+        run: ~/CaDence/conda/envs/suite2p/bin/python tests/test_stage1_freeze.py
       - name: Upload the install log
         if: always()
         uses: actions/upload-artifact@v4
