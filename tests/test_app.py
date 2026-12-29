@@ -89,6 +89,23 @@ def test_check_and_progress():
     states = {r["state"] for r in engine.movie_steps(LOG, alive=False)}
     assert not states & {"cells", "measuring"}, states
 
+    # Stage 1 restarted after a freeze: its headings start again at "[1/2]". The bar must
+    # not step back, and a movie that froze repeatedly must show as failed.
+    frozen = ("[1/3] B02  (600 frames)\n[2/3] B03  (600 frames)\n!! FROZEN: B03 - no processor use\n"
+              "[1/2] B03  (600 frames)\n")
+    before = engine.run_progress(frozen[:frozen.index("!!")])
+    after = engine.run_progress(frozen)
+    assert after == before and "B03 (2 of 3)" in after[1], (before, after)
+    frac, words = engine.run_progress(frozen + "[2/2] C02  (600 frames)\n")
+    assert "C02 (3 of 3)" in words and frac > after[0], (frac, words)
+    assert engine.stage1_place([("1", "3", "B02"), ("2", "3", "B03")]) == (2, 3, "B03")   # no restart: unchanged
+    gave_up = (frozen + "[1/1] C02  (600 frames)\n\nSUMMARY\n"
+               "  C02          ok       25 cells                  7s  \n"
+               "  B03          FAILED   froze repeatedly          0s  \n")
+    steps = {r["id"]: r for r in engine.movie_steps(gave_up, alive=False)}
+    assert steps["B03"]["state"] == "failed" and "froze repeatedly" in steps["B03"]["note"], steps
+    assert engine.run_progress(gave_up)[1].endswith("C02 (3 of 3)")
+
 
 def test_outline():
     # A 2 x 3 block of pixels has an outline of 4 straight sides, 10 pixel-edges long.

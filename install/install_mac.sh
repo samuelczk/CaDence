@@ -46,6 +46,17 @@ c1=$'\033[1m'; c0=$'\033[0m'; cg=$'\033[32m'; cy=$'\033[33m'; cr=$'\033[31m'
 step() { printf '\n%s\n' "${c1}==> $*${c0}"; }
 ok()   { printf '%s\n' "  ${cg}OK${c0}    $*"; }
 warn() { printf '%s\n' "  ${cy}NOTE${c0}  $*"; }
+# Run a download up to 5 times, with a growing pause. Servers answer "too busy" now and
+# then (CASCADE's model server did, 2026-12-29), and one more try gets through.
+with_retries() {
+  local what="$1" n=1 pause="${CNP_RETRY_WAIT:-20}"; shift
+  until "$@"; do
+    [ "$n" -ge 5 ] && return 1
+    echo "  $what did not come through (try $n of 5). Waiting $((n * pause)) s, then trying again..."
+    sleep $((n * pause))
+    n=$((n + 1))
+  done
+}
 die()  { printf '\n%s\n' "  ${cr}STOPPED${c0} $*" >&2
          printf '%s\n' "  The full log is in: $LOG" >&2; exit 1; }
 
@@ -155,12 +166,16 @@ for m in "${MODELS[@]}"; do
     ok "model $m present"
   else
     echo "  downloading model $m..."
-    ( cd "$CASCADE_DIR" && "$(env_py cascade)" -c "
+    get_model() {
+      ( cd "$CASCADE_DIR" && "$(env_py cascade)" -c "
 import os, sys, warnings; warnings.filterwarnings('ignore'); os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 sys.path.insert(0, '.')
 from cascade2p import cascade
-cascade.download_model('$m', verbose=0)
-" ) >/dev/null 2>&1 || die "Could not download the CASCADE model $m (the server drive.switch.ch may be blocked on this network)."
+cascade.download_model('$1', verbose=0)
+" ) >/dev/null 2>&1 && ls "$CASCADE_DIR/Pretrained_models/$1/"*.h5 >/dev/null 2>&1
+    }
+    with_retries "the model $m" get_model "$m" \
+      || die "Could not download the CASCADE model $m after 5 tries (the server drive.switch.ch may be busy, or blocked on this network). Run the installer again later; it continues from here."
     ok "model $m downloaded"
   fi
 done

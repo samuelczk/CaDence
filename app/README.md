@@ -135,7 +135,7 @@ Three more tools came on 2026-12-28, all repo-native (the lab has no copy to kee
   firing cells, togetherness, or cells found). There is deliberately **no built-in pass
   mark**; the person can type their own limit, kept in `app_state.json`. The pixel size is
   read from the TIF, else asked for; never guessed.
-- **Hints on wells that stand out** (`wellcheck.py`, `engine.suspects`; not released):
+- **Hints on wells that stand out** (`wellcheck.py`, `engine.suspects`; released in 0.4.0):
   every recording is set against the rest of its own plate, from numbers the analysis
   already wrote plus two averages of Suite2p's brightness traces. Four hints: cells that
   barely stand out from the ring around them (hazy or out of focus), far fewer cells, much
@@ -294,7 +294,8 @@ and it is what lets several people share one install.)
   hand (GitHub's Windows machine opens it and takes pictures). Released as 0.3.0.
 - **Windows by hand.** The Windows program builds and set itself up on GitHub's Windows
   machine (2026-12-27); nobody has clicked through it on a PC yet. The three tools of
-  2026-12-28 were tried on a Mac only.
+  2026-12-28 were tried on a Mac only (in a browser pane, and on 2026-12-29 in the built
+  0.4.0 Mac app's own window: plate view with hints, methods text, "How many plates?").
 - **The hints on wells were never tried on a real plate.** Their marks (0.8x, 0.25x, 0.5x
   of the plate's middle value; a burst within 5 s with 10% fading) were chosen by
   reasoning on 2026-12-28 with the raw movies away, and checked only on made-up numbers
